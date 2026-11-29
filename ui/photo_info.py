@@ -5,8 +5,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QSize, Qt, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QImage, QImageReader, QPixmap
+from PyQt6.QtCore import QRectF, QSize, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import (
+    QDesktopServices,
+    QImage,
+    QImageReader,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+)
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -27,11 +34,29 @@ from core.models import RASTER_EXTENSIONS, Photo, Tag
 from . import icons
 from .geo_dialog import GeoTagDialog
 from .tag_editor import TagAssignDialog
+from .theme import ThemeConfig, ThemePalette, theme_manager
 
-_PREVIEW_MIN_HEIGHT = 120
-_PREVIEW_MAX_HEIGHT = 320
+_PREVIEW_MIN_HEIGHT = 110
+_PREVIEW_MAX_HEIGHT = 300
 #: Longest edge (px) the full preview is decoded at, to bound memory use.
 _PREVIEW_MAX_EDGE = 2048
+
+
+def _round_pixmap(source: QPixmap, radius: float = 9.0) -> QPixmap:
+    """Return a copy of *source* clipped to a smooth rounded rectangle."""
+    if source.isNull():
+        return source
+    rounded = QPixmap(source.size())
+    rounded.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(rounded)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, source.width(), source.height()), radius, radius)
+    painter.setClipPath(path)
+    painter.drawPixmap(0, 0, source)
+    painter.end()
+    return rounded
 
 
 class ClickableLabel(QLabel):
@@ -59,7 +84,7 @@ class PhotoInfo(QWidget):
         self._source_pixmap: Optional[QPixmap] = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
+        root.setContentsMargins(14, 12, 14, 12)
         root.setSpacing(10)
 
         self.title = QLabel("Фотография не выбрана")
@@ -79,22 +104,24 @@ class PhotoInfo(QWidget):
         self.preview.setToolTip("Открыть фотографию")
         self.preview.setText("Нет миниатюры")
         self.preview.clicked.connect(self._on_preview_clicked)
-        # Centre the frame; its size is set to the image's exact size so the
-        # border hugs the photo (no letterbox bars around it).
         root.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        # Action buttons
+        # Action buttons — clean balanced pair
         actions = QHBoxLayout()
         actions.setSpacing(8)
         self.open_btn = QPushButton("Открыть")
         self.open_btn.setObjectName("Primary")
+        self.open_btn.setIconSize(QSize(15, 15))
+        self.open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_btn.clicked.connect(self._on_preview_clicked)
-        actions.addWidget(self.open_btn)
+        actions.addWidget(self.open_btn, 1)
+
         self.explorer_btn = QPushButton("В папке")
         self.explorer_btn.setObjectName("Ghost")
+        self.explorer_btn.setIconSize(QSize(15, 15))
+        self.explorer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.explorer_btn.clicked.connect(self._on_explorer_clicked)
-        actions.addWidget(self.explorer_btn)
-        actions.addStretch(1)
+        actions.addWidget(self.explorer_btn, 1)
         root.addLayout(actions)
 
         # Scrollable details
@@ -103,8 +130,8 @@ class PhotoInfo(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         details = QWidget()
         details_layout = QVBoxLayout(details)
-        details_layout.setContentsMargins(0, 0, 0, 0)
-        details_layout.setSpacing(8)
+        details_layout.setContentsMargins(0, 2, 0, 0)
+        details_layout.setSpacing(10)
         # Keep the scroll widget at least as tall as its contents; otherwise
         # QScrollArea squeezes the cards when the viewport is short.
         details_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
@@ -116,7 +143,7 @@ class PhotoInfo(QWidget):
         geo_layout.setContentsMargins(12, 10, 12, 10)
         geo_layout.setSpacing(6)
 
-        geo_header = self._section_header(icons.pin_icon(), "ГЕОМЕТКА")
+        geo_header, self._geo_icon = self._section_header("МЕСТОПОЛОЖЕНИЕ")
         self.geo_source = QLabel("")
         self.geo_source.setObjectName("Muted")
         geo_header.addWidget(self.geo_source)
@@ -143,7 +170,6 @@ class PhotoInfo(QWidget):
         geo_actions.setSpacing(6)
         self.geo_map_btn = QPushButton("На карте")
         self.geo_map_btn.setObjectName("Ghost")
-        self.geo_map_btn.setIcon(icons.pin_icon())
         self.geo_map_btn.setIconSize(QSize(14, 14))
         self.geo_map_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.geo_map_btn.setToolTip("Открыть точку в OpenStreetMap")
@@ -157,7 +183,6 @@ class PhotoInfo(QWidget):
         geo_actions.addWidget(self.geo_edit_btn)
         self.geo_clear_btn = QPushButton()
         self.geo_clear_btn.setObjectName("ChipRemove")
-        self.geo_clear_btn.setIcon(icons.trash_icon())
         self.geo_clear_btn.setIconSize(QSize(14, 14))
         self.geo_clear_btn.setFixedSize(26, 26)
         self.geo_clear_btn.setToolTip("Удалить геометку")
@@ -168,9 +193,8 @@ class PhotoInfo(QWidget):
         details_layout.addWidget(self.geo_card)
 
         # --- properties ---------------------------------------------------
-        details_layout.addLayout(
-            self._section_header(icons.camera_icon(), "СВОЙСТВА")
-        )
+        props_header, self._props_icon = self._section_header("СВОЙСТВА")
+        details_layout.addLayout(props_header)
         self.meta_form = QFormGrid()
         meta_card = QFrame()
         meta_card.setObjectName("InfoCard")
@@ -181,9 +205,10 @@ class PhotoInfo(QWidget):
         details_layout.addWidget(meta_card)
 
         # --- tags ---------------------------------------------------------
-        tags_header = self._section_header(icons.tag_icon(), "ТЕГИ")
+        tags_header, self._tags_icon = self._section_header("ТЕГИ")
         self.add_tag_btn = QPushButton("+ Тег")
-        self.add_tag_btn.setObjectName("Ghost")
+        self.add_tag_btn.setObjectName("CompactGhost")
+        self.add_tag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_tag_btn.clicked.connect(self._on_add_tag)
         tags_header.addWidget(self.add_tag_btn)
         details_layout.addLayout(tags_header)
@@ -199,7 +224,28 @@ class PhotoInfo(QWidget):
         scroll.setWidget(details)
         root.addWidget(scroll, 1)
 
+        self._refresh_icons(theme_manager().palette)
+        theme_manager().changed.connect(self._on_theme_changed)
+
         self._set_enabled(False)
+
+    def _refresh_icons(self, palette: ThemePalette) -> None:
+        self._geo_icon.setPixmap(
+            icons.pin_icon(palette.accent).pixmap(QSize(14, 14))
+        )
+        self._props_icon.setPixmap(
+            icons.camera_icon(palette.muted).pixmap(QSize(14, 14))
+        )
+        self._tags_icon.setPixmap(
+            icons.tag_icon(palette.muted).pixmap(QSize(14, 14))
+        )
+        self.open_btn.setIcon(icons.open_photo_icon(palette.accent_text))
+        self.explorer_btn.setIcon(icons.folder_icon(palette.text_secondary))
+        self.geo_map_btn.setIcon(icons.pin_icon(palette.accent))
+        self.geo_clear_btn.setIcon(icons.trash_icon(palette.muted))
+
+    def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
+        self._refresh_icons(palette)
 
     # -- public API --------------------------------------------------------
     def set_photo(self, photo: Optional[Photo]) -> None:
@@ -232,6 +278,8 @@ class PhotoInfo(QWidget):
         self.title.setText("Фотография не выбрана")
         self.title.setToolTip("")
         self._source_pixmap = None
+        self.preview.setMinimumSize(140, _PREVIEW_MIN_HEIGHT)
+        self.preview.setMaximumSize(16777215, _PREVIEW_MAX_HEIGHT)
         self.preview.setPixmap(QPixmap())
         self.preview.setText("Нет миниатюры")
         self.meta_form.clear()
@@ -265,14 +313,16 @@ class PhotoInfo(QWidget):
         # The path is shown relative to its library root to keep it readable;
         # the absolute path stays available in the tooltip.
         path_label = self._value_label(
-            self._breakable_path(self._display_path(photo)), color="#a8adb6"
+            self._breakable_path(self._display_path(photo)),
+            object_name="MetaPath",
         )
         path_label.setToolTip(photo.path)
         self.meta_form.add_row("Путь", path_label)
 
         if photo.is_missing:
             self.meta_form.add_row(
-                "", self._value_label("⚠ Файл отсутствует", color="#ff5c5c")
+                "",
+                self._value_label("⚠ Файл отсутствует", object_name="ErrorText"),
             )
 
     def _fill_preview(self, photo: Photo) -> None:
@@ -282,6 +332,8 @@ class PhotoInfo(QWidget):
         if self._source_pixmap is None:
             self._source_pixmap = self._load_thumbnail_pixmap(photo)
         if self._source_pixmap is None:
+            self.preview.setMinimumSize(140, _PREVIEW_MIN_HEIGHT)
+            self.preview.setMaximumSize(16777215, _PREVIEW_MAX_HEIGHT)
             self.preview.setPixmap(QPixmap())
             self.preview.setText("Нет миниатюры")
             return
@@ -346,18 +398,10 @@ class PhotoInfo(QWidget):
         )
 
     def _render_preview(self) -> None:
-        """Size the frame to the image itself, so its border hugs the photo.
-
-        The image is scaled to fit within the panel width and
-        ``_PREVIEW_MAX_HEIGHT`` (keeping its aspect), and the label is resized to
-        the *scaled image's* exact size — no empty margins around it.  A tall
-        portrait becomes a tall frame, a panorama a short one.
-        """
+        """Size the frame to the image itself, with smooth rounded corners."""
         if self._source_pixmap is None:
             return
-        # Available width is the panel width minus the root layout margins (16 px
-        # each side); the label itself shrinks to the image, so use the panel.
-        avail_w = max(120, self.width() - 32)
+        avail_w = max(120, self.width() - 28)
         scaled = self._source_pixmap.scaled(
             avail_w,
             _PREVIEW_MAX_HEIGHT,
@@ -365,7 +409,7 @@ class PhotoInfo(QWidget):
             Qt.TransformationMode.SmoothTransformation,
         )
         self.preview.setFixedSize(scaled.size())
-        self.preview.setPixmap(scaled)
+        self.preview.setPixmap(_round_pixmap(scaled, radius=9.0))
 
     def _fill_tags(self, tags: list[Tag]) -> None:
         self._clear_tags()
@@ -384,27 +428,29 @@ class PhotoInfo(QWidget):
     def _tag_row(self, tag: Tag, category_name: str) -> QWidget:
         row = QFrame()
         row.setObjectName("TagChip")
-        row.setStyleSheet(
-            "QFrame#TagChip {"
-            "  background-color: rgba(255,255,255,0.04);"
-            "  border: 1px solid rgba(255,255,255,0.05);"
-            f" border-left: 3px solid {tag.color};"
-            "  border-radius: 8px;"
-            "}"
-        )
         if category_name:
             row.setToolTip(category_name)
 
         h = QHBoxLayout(row)
-        h.setContentsMargins(10, 5, 6, 5)
+        h.setContentsMargins(8, 5, 6, 5)
         h.setSpacing(8)
+
+        accent_bar = QFrame()
+        accent_bar.setFixedSize(3, 16)
+        accent_bar.setStyleSheet(
+            f"background-color: {tag.color}; border-radius: 1.5px; border: none;"
+        )
+        h.addWidget(accent_bar)
+
         name = QLabel(tag.name)
         name.setWordWrap(True)
         h.addWidget(name, 1)
+
         remove = QPushButton("✕")
         remove.setObjectName("ChipRemove")
-        remove.setFixedSize(24, 24)
+        remove.setFixedSize(22, 22)
         remove.setToolTip("Убрать тег")
+        remove.setCursor(Qt.CursorShape.PointingHandCursor)
         remove.clicked.connect(lambda _=False, t=tag: self._on_remove_tag(t))
         h.addWidget(remove)
         return row
@@ -422,7 +468,7 @@ class PhotoInfo(QWidget):
         coords = self._geo_coordinates() if photo is not None else None
         if coords is None:
             self.geo_coords.setText(
-                "Геометка не задана" if photo is not None else "—"
+                "Местоположение не задана" if photo is not None else "—"
             )
             self.geo_dms.clear()
             self.geo_dms.setVisible(False)
@@ -433,7 +479,7 @@ class PhotoInfo(QWidget):
             self.geo_dms.setText(format_dms(latitude, longitude))
             self.geo_dms.setVisible(True)
             self.geo_source.setText(
-                "вручную" if photo is not None and photo.geo_source == "manual"
+                "ручное" if photo is not None and photo.geo_source == "manual"
                 else "EXIF"
             )
         placeholder = coords is None
@@ -527,23 +573,22 @@ class PhotoInfo(QWidget):
         return lbl
 
     @classmethod
-    def _section_header(cls, icon, text: str) -> QHBoxLayout:
+    def _section_header(cls, text: str) -> tuple[QHBoxLayout, QLabel]:
         """Icon + uppercase section title, with a trailing stretch."""
         row = QHBoxLayout()
         row.setSpacing(6)
         icon_label = QLabel()
-        icon_label.setPixmap(icon.pixmap(QSize(14, 14)))
         row.addWidget(icon_label)
         row.addWidget(cls._section_label(text))
         row.addStretch(1)
-        return row
+        return row, icon_label
 
     @staticmethod
-    def _value_label(value: str, color: str = "#e6e8ec") -> QLabel:
+    def _value_label(value: str, object_name: str = "MetaValue") -> QLabel:
         lbl = QLabel(value or "—")
+        lbl.setObjectName(object_name)
         lbl.setWordWrap(True)
         lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        lbl.setStyleSheet(f"color: {color};")
         return lbl
 
     @staticmethod
@@ -596,7 +641,7 @@ class QFormGrid(QWidget):
         h.setSpacing(8)
         key = QLabel(label)
         key.setObjectName("Muted")
-        key.setFixedWidth(100)
+        key.setFixedWidth(96)
         key.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
         )

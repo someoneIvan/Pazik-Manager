@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("Pazik")
     app.setStyle("Fusion")
 
-    # Geist (bundled in resources/fonts, or the best available fallback).
+    # Onest (bundled in resources/fonts, or the best available fallback).
     app.setFont(ui_font())
 
     icon = app_icon()

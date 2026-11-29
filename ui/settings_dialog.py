@@ -1,0 +1,570 @@
+"""Appearance settings dialog: Dark/Light theme and Liquid Glass controls."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtProperty, QPropertyAnimation, QEasingCurve
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
+from PyQt6.QtWidgets import (
+    QAbstractButton,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import icons
+from .glass import apply_win11_window_chrome
+from .theme import (
+    DARK_PALETTE,
+    LIGHT_PALETTE,
+    ThemeConfig,
+    ThemePalette,
+    theme_manager,
+)
+
+
+class ToggleSwitch(QAbstractButton):
+    """Fluent / macOS style pill toggle switch with smooth thumb slide."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFixedSize(44, 24)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._offset = 0.0
+        self._anim = QPropertyAnimation(self, b"thumbOffset", self)
+        self._anim.setDuration(150)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.toggled.connect(self._animate)
+
+    @pyqtProperty(float)
+    def thumbOffset(self) -> float:  # noqa: N802 (Qt property)
+        return self._offset
+
+    @thumbOffset.setter
+    def thumbOffset(self, value: float) -> None:
+        self._offset = value
+        self.update()
+
+    def setChecked(self, checked: bool) -> None:  # noqa: N802 (Qt naming)
+        super().setChecked(checked)
+        self._anim.stop()
+        self._offset = 1.0 if checked else 0.0
+        self.update()
+
+    def _animate(self, checked: bool) -> None:
+        self._anim.stop()
+        self._anim.setStartValue(self._offset)
+        self._anim.setEndValue(1.0 if checked else 0.0)
+        self._anim.start()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        palette = theme_manager().palette
+        rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
+        radius = rect.height() / 2.0
+
+        if self.isChecked():
+            track_col = QColor(palette.accent)
+            border_col = QColor(palette.accent)
+        else:
+            if palette.is_dark:
+                track_col = QColor(255, 255, 255, 28)
+                border_col = QColor(255, 255, 255, 42)
+            else:
+                track_col = QColor(15, 20, 30, 22)
+                border_col = QColor(15, 20, 30, 46)
+
+        if not self.isEnabled():
+            track_col.setAlpha(max(18, track_col.alpha() // 2))
+
+        painter.setPen(QPen(border_col, 1.0))
+        painter.setBrush(track_col)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        thumb_d = rect.height() - 6.0
+        travel = rect.width() - thumb_d - 6.0
+        cx = rect.left() + 3.0 + self._offset * travel
+        cy = rect.top() + 3.0
+        thumb = QRectF(cx, cy, thumb_d, thumb_d)
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        thumb_col = QColor("#ffffff") if (self.isChecked() or palette.is_dark) else QColor("#ffffff")
+        if not self.isChecked() and not palette.is_dark:
+            painter.setPen(QPen(QColor(15, 20, 30, 36), 1.0))
+        painter.setBrush(thumb_col)
+        painter.drawEllipse(thumb)
+        painter.end()
+
+
+class _ThemeCard(QAbstractButton):
+    """Selectable visual preview card for Dark or Light theme."""
+
+    def __init__(
+        self,
+        theme_key: str,
+        title: str,
+        subtitle: str,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
+        self.theme_key = theme_key
+        self._title = title
+        self._subtitle = subtitle
+        self._preview_palette = LIGHT_PALETTE if theme_key == "light" else DARK_PALETTE
+        self._hovered = False
+
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(134)
+        self.setMinimumWidth(185)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        active_pal = theme_manager().palette
+        prev = self._preview_palette
+        r = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+
+        # Outer card background
+        card_path = QPainterPath()
+        card_path.addRoundedRect(r, 11.0, 11.0)
+        bg = QColor(active_pal.card_hover if self._hovered else active_pal.card_bg)
+        painter.fillPath(card_path, bg)
+
+        if self.isChecked():
+            pen = QPen(QColor(active_pal.accent), 2.0)
+        else:
+            alpha = 34 if self._hovered else 20
+            pen = QPen(QColor(*active_pal.ink_rgb, alpha), 1.0)
+        painter.setPen(pen)
+        painter.drawPath(card_path)
+
+        # Miniature app mockup inside the card
+        mock = QRectF(r.left() + 10, r.top() + 10, r.width() - 20, 74)
+        mock_path = QPainterPath()
+        mock_path.addRoundedRect(mock, 7.0, 7.0)
+        painter.save()
+        painter.setClipPath(mock_path)
+
+        # Canvas
+        painter.fillRect(mock, QColor(prev.canvas_bg))
+        # Left sidebar
+        sb_w = mock.width() * 0.24
+        painter.fillRect(QRectF(mock.left(), mock.top(), sb_w, mock.height()), QColor(prev.sidebar_bg))
+        # Active pill in sidebar
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(*prev.accent_rgb, 65 if prev.is_dark else 42))
+        painter.drawRoundedRect(QRectF(mock.left() + 5, mock.top() + 14, sb_w - 10, 8), 3, 3)
+        painter.setBrush(QColor(prev.accent))
+        painter.drawRoundedRect(QRectF(mock.left() + 6, mock.top() + 15.5, 2, 5), 1, 1)
+        # Other sidebar rows
+        painter.setBrush(QColor(*prev.ink_rgb, 36 if prev.is_dark else 30))
+        for row_y in (28, 38, 48):
+            painter.drawRoundedRect(
+                QRectF(mock.left() + 6, mock.top() + row_y, sb_w - 14, 5), 2.5, 2.5
+            )
+
+        # Top bar
+        top_rect = QRectF(mock.left() + sb_w, mock.top(), mock.width() - sb_w, 16)
+        painter.fillRect(top_rect, QColor(prev.topbar_bg))
+        # Tiny search pill + accent button
+        painter.setBrush(QColor(prev.input_bg))
+        painter.drawRoundedRect(QRectF(top_rect.left() + 6, top_rect.top() + 4, 42, 8), 3.5, 3.5)
+        painter.setBrush(QColor(prev.accent))
+        painter.drawRoundedRect(QRectF(top_rect.right() - 22, top_rect.top() + 4, 16, 8), 3.5, 3.5)
+
+        # Photo thumbnails grid in miniature
+        grid_left = mock.left() + sb_w + 7
+        grid_top = mock.top() + 23
+        tile_colors = (
+            ("#4f6d8c", "#7c6a58", "#50786c"),
+            ("#6d5c7a", "#8a6d52", "#4b6982"),
+        )
+        tile_w = (mock.width() - sb_w - 26) / 3.0
+        tile_h = 19.0
+        for r_idx, row_cols in enumerate(tile_colors):
+            for c_idx, col in enumerate(row_cols):
+                tx = grid_left + c_idx * (tile_w + 5)
+                ty = grid_top + r_idx * (tile_h + 6)
+                painter.setBrush(QColor(col))
+                painter.drawRoundedRect(QRectF(tx, ty, tile_w, tile_h), 3.0, 3.0)
+                if r_idx == 0 and c_idx == 1:
+                    painter.setPen(QPen(QColor(prev.accent), 1.4))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRoundedRect(QRectF(tx, ty, tile_w, tile_h), 3.0, 3.0)
+                    painter.setPen(Qt.PenStyle.NoPen)
+
+        painter.restore()
+
+        # Subtle outline around mockup
+        painter.setPen(QPen(QColor(*active_pal.ink_rgb, 24), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(mock_path)
+
+        # Title + subtitle + selection dot
+        text_top = mock.bottom() + 9
+        title_font = QFont(self.font())
+        title_font.setPointSizeF(9.5)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(title_font)
+        painter.setPen(QColor(active_pal.text_strong))
+        painter.drawText(
+            QRectF(r.left() + 12, text_top, r.width() - 40, 18),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self._title,
+        )
+
+        sub_font = QFont(self.font())
+        sub_font.setPointSizeF(8.2)
+        painter.setFont(sub_font)
+        painter.setPen(QColor(active_pal.muted))
+        painter.drawText(
+            QRectF(r.left() + 12, text_top + 17, r.width() - 36, 16),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self._subtitle,
+        )
+
+        # Radio indicator on the right
+        ind_r = QRectF(r.right() - 26, text_top + 6, 16, 16)
+        if self.isChecked():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(active_pal.accent))
+            painter.drawEllipse(ind_r)
+            check_pen = QPen(QColor("#ffffff"), 1.8)
+            check_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            check_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(check_pen)
+            ck = QPainterPath()
+            ck.moveTo(ind_r.left() + 4.3, ind_r.top() + 8.2)
+            ck.lineTo(ind_r.left() + 7.0, ind_r.top() + 10.9)
+            ck.lineTo(ind_r.left() + 11.8, ind_r.top() + 5.5)
+            painter.drawPath(ck)
+        else:
+            painter.setPen(QPen(QColor(*active_pal.ink_rgb, 45), 1.2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(ind_r)
+
+        painter.end()
+
+
+class _GlassPreviewBanner(QWidget):
+    """Live preview showing measured Liquid Glass over neutral photography UI."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setFixedHeight(66)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        mgr = theme_manager()
+        palette = mgr.palette
+        g = mgr.config.effective_glass
+
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(rect, 9.0, 9.0)
+
+        painter.save()
+        painter.setClipPath(clip)
+
+        # Background: neutral canvas with colourful photo thumbnails beneath the bar
+        painter.fillRect(rect, QColor(palette.canvas_bg))
+
+        # Photo strip visible on the bottom half (simulating gallery scrolling)
+        photo_colors = ("#4b749f", "#b67e56", "#4e8a72", "#8e658f", "#5b7d9e")
+        n = len(photo_colors)
+        gap = 7.0
+        tile_w = (rect.width() - gap * (n + 1)) / n
+        for idx, hex_col in enumerate(photo_colors):
+            tx = rect.left() + gap + idx * (tile_w + gap)
+            ty = rect.top() + 26.0
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(hex_col))
+            painter.drawRoundedRect(QRectF(tx, ty, tile_w, 32.0), 5.0, 5.0)
+
+        # Top glass bar (spans top 34 px)
+        bar = QRectF(rect.left(), rect.top(), rect.width(), 34.0)
+        base = QColor(palette.topbar_bg)
+        if g > 0.0:
+            # Restrained translucency: even at 100%, bar stays legible (>= 74% opaque)
+            alpha = int(round(255 - (62 if palette.is_dark else 52) * g))
+            base.setAlpha(alpha)
+        painter.fillRect(bar, base)
+
+        if g > 0.0:
+            # Soft vertical glass veil
+            veil = QLinearGradient(bar.topLeft(), bar.bottomLeft())
+            if palette.is_dark:
+                veil.setColorAt(0.0, QColor(255, 255, 255, int(round(36 * g))))
+                veil.setColorAt(0.5, QColor(200, 222, 255, int(round(12 * g))))
+                veil.setColorAt(1.0, QColor(0, 0, 0, int(round(16 * g))))
+            else:
+                veil.setColorAt(0.0, QColor(255, 255, 255, int(round(160 * g))))
+                veil.setColorAt(1.0, QColor(232, 239, 250, int(round(45 * g))))
+            painter.fillRect(bar, veil)
+
+            # Specular highlight bloom
+            bloom = QRadialGradient(QPointF(bar.left() + bar.width() * 0.25, bar.top() - 8), bar.width() * 0.45)
+            bloom.setColorAt(0.0, QColor(255, 255, 255, int(round((34 if palette.is_dark else 135) * g))))
+            bloom.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.fillRect(bar, bloom)
+
+            # Top glass rim
+            painter.setPen(QPen(QColor(255, 255, 255, int(round((70 if palette.is_dark else 210) * g))), 1.0))
+            painter.drawLine(QPointF(bar.left(), bar.top() + 0.5), QPointF(bar.right(), bar.top() + 0.5))
+
+        # Divider below bar
+        painter.setPen(QPen(QColor(*palette.ink_rgb, 24), 1.0))
+        painter.drawLine(QPointF(bar.left(), bar.bottom()), QPointF(bar.right(), bar.bottom()))
+
+        # Mini pill controls inside the preview bar
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(palette.input_bg))
+        painter.drawRoundedRect(QRectF(bar.left() + 10, bar.top() + 9, 130, 16), 6, 6)
+
+        accent_pill = QRectF(bar.right() - 62, bar.top() + 9, 52, 16)
+        painter.setBrush(QColor(palette.accent))
+        painter.drawRoundedRect(accent_pill, 6, 6)
+        if g > 0.0:
+            painter.setPen(QPen(QColor(255, 255, 255, int(round(90 * g))), 1.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(accent_pill.adjusted(0.5, 0.5, -0.5, -0.5), 5.5, 5.5)
+
+        painter.restore()
+
+        painter.setPen(QPen(QColor(*palette.ink_rgb, 24), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(clip)
+        painter.end()
+
+
+class SettingsDialog(QDialog):
+    """Live appearance preferences: theme + adjustable Liquid Glass."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle("Настройки оформления")
+        self.setModal(True)
+        self.setMinimumWidth(460)
+        self.resize(480, 490)
+
+        self._mgr = theme_manager()
+        self._syncing = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(14)
+
+        # Header
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        self._header_icon = QLabel()
+        header.addWidget(self._header_icon, 0, Qt.AlignmentFlag.AlignTop)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        title = QLabel("Внешний вид")
+        title.setObjectName("DialogTitle")
+        titles.addWidget(title)
+        subtitle = QLabel("Изменения применяются сразу ко всему приложению.")
+        subtitle.setObjectName("Muted")
+        titles.addWidget(subtitle)
+        header.addLayout(titles, 1)
+        root.addLayout(header)
+
+        # --- Theme section ------------------------------------------------
+        theme_label = QLabel("ТЕМА ОФОРМЛЕНИЯ")
+        theme_label.setObjectName("SectionTitle")
+        root.addWidget(theme_label)
+
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(12)
+        self.dark_card = _ThemeCard("dark", "Тёмная", "Спокойный графит для фото")
+        self.light_card = _ThemeCard("light", "Светлая", "Чистый дневной интерфейс")
+        self.dark_card.clicked.connect(lambda: self._on_theme_picked("dark"))
+        self.light_card.clicked.connect(lambda: self._on_theme_picked("light"))
+        cards_row.addWidget(self.dark_card, 1)
+        cards_row.addWidget(self.light_card, 1)
+        root.addLayout(cards_row)
+
+        # --- Liquid Glass section -----------------------------------------
+        glass_card = QFrame()
+        glass_card.setObjectName("SettingsCard")
+        glass_l = QVBoxLayout(glass_card)
+        glass_l.setContentsMargins(14, 13, 14, 14)
+        glass_l.setSpacing(11)
+
+        glass_top = QHBoxLayout()
+        glass_top.setSpacing(10)
+        self._glass_icon_lbl = QLabel()
+        glass_top.addWidget(self._glass_icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        glass_titles = QVBoxLayout()
+        glass_titles.setSpacing(1)
+        glass_title = QLabel("Эффект жидкого стекла")
+        glass_title_font = QFont(glass_title.font())
+        glass_title_font.setWeight(QFont.Weight.DemiBold)
+        glass_title.setFont(glass_title_font)
+        glass_titles.addWidget(glass_title)
+        glass_desc = QLabel(
+            "Лёгкая полупрозрачность и блики на панелях — фотографии остаются чёткими."
+        )
+        glass_desc.setObjectName("Muted")
+        glass_desc.setWordWrap(True)
+        glass_titles.addWidget(glass_desc)
+        glass_top.addLayout(glass_titles, 1)
+
+        self.glass_switch = ToggleSwitch()
+        self.glass_switch.setAccessibleName("Эффект жидкого стекла")
+        self.glass_switch.toggled.connect(self._on_glass_toggled)
+        glass_top.addWidget(self.glass_switch, 0, Qt.AlignmentFlag.AlignVCenter)
+        glass_l.addLayout(glass_top)
+
+        # Live preview strip
+        self.preview_banner = _GlassPreviewBanner()
+        glass_l.addWidget(self.preview_banner)
+
+        # Intensity slider
+        intensity_header = QHBoxLayout()
+        intensity_header.setSpacing(6)
+        self._intensity_caption = QLabel("Интенсивность")
+        self._intensity_caption.setObjectName("Muted")
+        intensity_header.addWidget(self._intensity_caption)
+        intensity_header.addStretch(1)
+        self.intensity_value_label = QLabel()
+        self.intensity_value_label.setObjectName("BadgeValue")
+        intensity_header.addWidget(self.intensity_value_label)
+        glass_l.addLayout(intensity_header)
+
+        self.intensity_slider = QSlider(Qt.Orientation.Horizontal)
+        self.intensity_slider.setRange(0, 100)
+        self.intensity_slider.setSingleStep(5)
+        self.intensity_slider.setPageStep(10)
+        self.intensity_slider.valueChanged.connect(self._on_intensity_changed)
+        glass_l.addWidget(self.intensity_slider)
+
+        scale_labels = QHBoxLayout()
+        for text, align in (
+            ("Мягко", Qt.AlignmentFlag.AlignLeft),
+            ("Сбалансированно", Qt.AlignmentFlag.AlignCenter),
+            ("Выразительно", Qt.AlignmentFlag.AlignRight),
+        ):
+            lbl = QLabel(text)
+            lbl.setObjectName("Muted")
+            lbl.setAlignment(align)
+            scale_labels.addWidget(lbl, 1)
+        glass_l.addLayout(scale_labels)
+
+        root.addWidget(glass_card)
+        root.addStretch(1)
+
+        # Footer buttons
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.reset_btn = QPushButton("По умолчанию")
+        self.reset_btn.setObjectName("Ghost")
+        self.reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reset_btn.clicked.connect(self._on_reset)
+        footer.addWidget(self.reset_btn)
+        footer.addStretch(1)
+        self.close_btn = QPushButton("Готово")
+        self.close_btn.setObjectName("Primary")
+        self.close_btn.setDefault(True)
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.clicked.connect(self.accept)
+        footer.addWidget(self.close_btn)
+        root.addLayout(footer)
+
+        self._mgr.changed.connect(self._on_external_theme_change)
+        self._sync_from_config(self._mgr.config, self._mgr.palette)
+
+    # -- sync --------------------------------------------------------------
+    def _sync_from_config(self, config: ThemeConfig, palette: ThemePalette) -> None:
+        self._syncing = True
+        try:
+            self.dark_card.setChecked(config.is_dark)
+            self.light_card.setChecked(not config.is_dark)
+            self.glass_switch.setChecked(config.glass_enabled)
+            self.intensity_slider.setValue(config.glass_intensity)
+            self.intensity_slider.setEnabled(config.glass_enabled)
+            self._update_intensity_text(config)
+            self._refresh_icons(palette)
+        finally:
+            self._syncing = False
+        self.dark_card.update()
+        self.light_card.update()
+        self.preview_banner.update()
+        apply_win11_window_chrome(self, palette.is_dark, config.effective_glass)
+
+    def _refresh_icons(self, palette: ThemePalette) -> None:
+        self._header_icon.setPixmap(
+            icons.settings_icon(palette.accent).pixmap(QSize(22, 22))
+        )
+        self._glass_icon_lbl.setPixmap(
+            icons.glass_icon(palette.accent).pixmap(QSize(20, 20))
+        )
+
+    def _update_intensity_text(self, config: ThemeConfig) -> None:
+        if not config.glass_enabled or config.glass_intensity == 0:
+            self.intensity_value_label.setText("Отключён")
+        else:
+            self.intensity_value_label.setText(f"{config.glass_intensity}%")
+
+    # -- handlers ----------------------------------------------------------
+    def _on_external_theme_change(
+        self, config: ThemeConfig, palette: ThemePalette
+    ) -> None:
+        self._sync_from_config(config, palette)
+
+    def _on_theme_picked(self, theme_name: str) -> None:
+        if self._syncing:
+            return
+        self._mgr.set_theme(theme_name)
+
+    def _on_glass_toggled(self, checked: bool) -> None:
+        if self._syncing:
+            return
+        self._mgr.set_glass_enabled(checked)
+
+    def _on_intensity_changed(self, value: int) -> None:
+        if self._syncing:
+            return
+        self._mgr.set_glass_intensity(value)
+
+    def _on_reset(self) -> None:
+        self._mgr.reset_defaults()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        cfg = self._mgr.config
+        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)

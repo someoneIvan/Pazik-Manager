@@ -1,4 +1,4 @@
-"""Left sidebar: libraries, quick sections and the tag vocabulary tree."""
+"""Compact left sidebar: libraries, quick sections and the tag vocabulary tree."""
 
 from __future__ import annotations
 
@@ -23,25 +23,17 @@ from PyQt6.QtWidgets import (
 from core.catalog import Catalog
 
 from . import icons
-from .theme import DANGER, MUTED
+from .glass import GlassSurface, draw_liquid_pill
+from .theme import ThemeConfig, ThemePalette, theme_manager
 
 # Selection payload kinds understood by MainWindow.
 KIND_SECTION = "section"
 KIND_LIBRARY = "library"
 KIND_TAG = "tag"
 
-_SELECTION = QColor(79, 140, 255, 72)
-_HOVER = QColor(255, 255, 255, 14)
-_CHEVRON = QColor(MUTED)
-_COUNT = QColor(MUTED)
-
 
 class _SidebarItemDelegate(QStyledItemDelegate):
-    """Paints one rounded, full-width highlight per row.
-
-    Per-cell QSS backgrounds leave a seam between the name and count columns;
-    painting the highlight here keeps it as a single rounded pill.
-    """
+    """Paints a unified macOS × Windows 11 Fluent pill across both columns."""
 
     def __init__(self, tree: QTreeWidget):
         super().__init__(tree)
@@ -49,22 +41,27 @@ class _SidebarItemDelegate(QStyledItemDelegate):
 
     def paint(self, painter, option, index) -> None:
         if index.column() == 0:
-            rect = QRectF(
-                0.0,
-                float(option.rect.y()),
-                float(self._tree.viewport().width()),
-                float(option.rect.height()),
-            )
-            painter.save()
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setPen(Qt.PenStyle.NoPen)
-            if option.state & QStyle.StateFlag.State_Selected:
-                painter.setBrush(_SELECTION)
-                painter.drawRoundedRect(rect, 8.0, 8.0)
-            elif option.state & QStyle.StateFlag.State_MouseOver:
-                painter.setBrush(_HOVER)
-                painter.drawRoundedRect(rect, 8.0, 8.0)
-            painter.restore()
+            is_selectable = bool(index.flags() & Qt.ItemFlag.ItemIsSelectable)
+            if is_selectable:
+                rect = QRectF(
+                    0.0,
+                    float(option.rect.y()),
+                    float(self._tree.viewport().width()),
+                    float(option.rect.height()),
+                )
+                mgr = theme_manager()
+                selected = bool(option.state & QStyle.StateFlag.State_Selected)
+                hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+                draw_liquid_pill(
+                    painter,
+                    rect,
+                    mgr.palette,
+                    mgr.config.effective_glass,
+                    radius=7.5,
+                    selected=selected,
+                    hovered=hovered,
+                    accent_indicator=True,
+                )
 
         super().paint(painter, option, index)
 
@@ -89,26 +86,26 @@ class _SidebarTree(QTreeWidget):
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(_CHEVRON, 1.6)
+        pen = QPen(QColor(theme_manager().palette.muted), 1.5)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         painter.setPen(pen)
 
         path = QPainterPath()
         if expanded:
-            path.moveTo(cx - 3.5, cy - 1.8)
-            path.lineTo(cx, cy + 1.8)
-            path.lineTo(cx + 3.5, cy - 1.8)
+            path.moveTo(cx - 3.2, cy - 1.6)
+            path.lineTo(cx, cy + 1.6)
+            path.lineTo(cx + 3.2, cy - 1.6)
         else:
-            path.moveTo(cx - 1.8, cy - 3.5)
-            path.lineTo(cx + 1.8, cy)
-            path.lineTo(cx - 1.8, cy + 3.5)
+            path.moveTo(cx - 1.6, cy - 3.2)
+            path.lineTo(cx + 1.6, cy)
+            path.lineTo(cx - 1.6, cy + 3.2)
         painter.drawPath(path)
         painter.restore()
 
 
-class Sidebar(QWidget):
-    """Navigation tree emitting high-level selection events."""
+class Sidebar(GlassSurface):
+    """Compact navigation tree emitting high-level selection events."""
 
     library_selected = pyqtSignal(int)
     tag_selected = pyqtSignal(int)
@@ -122,16 +119,18 @@ class Sidebar(QWidget):
     remove_library_requested = pyqtSignal(int)
 
     def __init__(self, catalog: Catalog, parent: Optional[QWidget] = None):
-        super().__init__(parent)
+        super().__init__(role="sidebar", parent=parent)
         self.catalog = catalog
         self.setObjectName("Sidebar")
-        self.setMinimumWidth(250)
+        self.setMinimumWidth(196)
+        self.setMaximumWidth(310)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 14, 12, 14)
-        root.setSpacing(8)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(6)
 
         header = QHBoxLayout()
+        header.setContentsMargins(4, 2, 0, 2)
         header.setSpacing(6)
         title = QLabel("PAZIK")
         title.setObjectName("Heading")
@@ -139,9 +138,8 @@ class Sidebar(QWidget):
         header.addStretch(1)
         self.add_library_btn = QPushButton()
         self.add_library_btn.setObjectName("IconButton")
-        self.add_library_btn.setIcon(icons.folder_plus_icon())
-        self.add_library_btn.setIconSize(QSize(18, 18))
-        self.add_library_btn.setFixedSize(32, 32)
+        self.add_library_btn.setIconSize(QSize(16, 16))
+        self.add_library_btn.setFixedSize(28, 28)
         self.add_library_btn.setToolTip("Добавить папку в библиотеку")
         self.add_library_btn.setAccessibleName("Добавить папку в библиотеку")
         self.add_library_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -153,8 +151,8 @@ class Sidebar(QWidget):
         self.tree.setObjectName("SidebarTree")
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(2)
-        self.tree.setIndentation(14)
-        self.tree.setIconSize(QSize(16, 16))
+        self.tree.setIndentation(12)
+        self.tree.setIconSize(QSize(15, 15))
         self.tree.setUniformRowHeights(True)
         self.tree.setExpandsOnDoubleClick(True)
         self.tree.setMouseTracking(True)
@@ -171,28 +169,61 @@ class Sidebar(QWidget):
 
         self.manage_btn = QPushButton("Менеджер тегов")
         self.manage_btn.setObjectName("Ghost")
-        self.manage_btn.setIcon(icons.tag_icon())
-        self.manage_btn.setIconSize(QSize(16, 16))
-        self.manage_btn.setMinimumHeight(34)
+        self.manage_btn.setIconSize(QSize(15, 15))
+        self.manage_btn.setMinimumHeight(32)
         self.manage_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.manage_btn.clicked.connect(self.manage_tags_requested.emit)
         root.addWidget(self.manage_btn)
 
+        self._refresh_button_icons()
+        theme_manager().changed.connect(self._on_palette_changed)
+
         self.reload()
+
+    def _refresh_button_icons(self) -> None:
+        pal = theme_manager().palette
+        self.add_library_btn.setIcon(icons.folder_plus_icon(pal.accent))
+        self.manage_btn.setIcon(icons.tag_icon(pal.muted))
+
+    def _on_palette_changed(self, _config: ThemeConfig, _palette: ThemePalette) -> None:
+        self._refresh_button_icons()
+        self.reload(keep_selection=True)
+        self.tree.viewport().update()
 
     # -- data --------------------------------------------------------------
     def reload(self, keep_selection: bool = False) -> None:
         prev = self._current_payload() if keep_selection else None
+        pal = theme_manager().palette
         self.tree.clear()
 
         # Quick sections
         for key, label, icon, tip in (
-            ("all", "Все фотографии", icons.photos_icon(), "Все фотографии в каталоге"),
-            ("untagged", "Без тегов", icons.untagged_icon(), "Фотографии без тегов"),
-            ("missing", "Отсутствующие", icons.missing_icon(), "Файлы, которых нет на диске"),
+            (
+                "all",
+                "Все фотографии",
+                icons.photos_icon(pal.muted),
+                "Все фотографии в каталоге",
+            ),
+            (
+                "untagged",
+                "Без тегов",
+                icons.untagged_icon(pal.muted),
+                "Фотографии без тегов",
+            ),
+            (
+                "missing",
+                "Отсутствующие",
+                icons.missing_icon(pal.amber),
+                "Файлы, которых нет на диске",
+            ),
         ):
-            self._item(self.tree, label, icon=icon,
-                       payload=(KIND_SECTION, key), tooltip=tip)
+            self._item(
+                self.tree,
+                label,
+                icon=icon,
+                payload=(KIND_SECTION, key),
+                tooltip=tip,
+            )
 
         # Libraries
         libraries = self.catalog.list_libraries()
@@ -203,7 +234,7 @@ class Sidebar(QWidget):
                 item = self._item(
                     lib_root,
                     lib.name,
-                    icon=icons.folder_icon(MUTED if available else DANGER),
+                    icon=icons.folder_icon(pal.muted if available else pal.danger),
                     payload=(KIND_LIBRARY, lib.id),
                     count=lib.photo_count,
                     tooltip=(
@@ -213,7 +244,7 @@ class Sidebar(QWidget):
                     ),
                 )
                 if not available:
-                    item.setForeground(0, QColor(DANGER))
+                    item.setForeground(0, QColor(pal.danger))
 
         # Tag categories
         categories = self.catalog.list_categories()
@@ -249,6 +280,7 @@ class Sidebar(QWidget):
         count: Optional[int | str] = None,
         tooltip: Optional[str] = None,
     ) -> QTreeWidgetItem:
+        pal = theme_manager().palette
         item = QTreeWidgetItem(parent, [label, "" if count is None else str(count)])
         if icon is not None and not icon.isNull():
             item.setIcon(0, icon)
@@ -258,22 +290,26 @@ class Sidebar(QWidget):
             item.setTextAlignment(
                 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
-            item.setForeground(1, _COUNT)
+            count_font = QFont(self.font())
+            count_font.setPointSizeF(8.5)
+            item.setFont(1, count_font)
+            item.setForeground(1, QColor(pal.muted))
         if tooltip:
             item.setToolTip(0, tooltip)
             item.setToolTip(1, tooltip)
         return item
 
     def _section_item(self, label: str) -> QTreeWidgetItem:
+        pal = theme_manager().palette
         item = QTreeWidgetItem(self.tree, [label, ""])
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         font = QFont(self.font())
-        font.setPointSizeF(8.5)
+        font.setPointSizeF(8.0)
         font.setWeight(QFont.Weight.DemiBold)
         font.setCapitalization(QFont.Capitalization.AllUppercase)
-        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.0)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.9)
         item.setFont(0, font)
-        item.setForeground(0, QColor(MUTED))
+        item.setForeground(0, QColor(pal.muted))
         return item
 
     def _category_item(self, label: str, color: str, parent) -> QTreeWidgetItem:

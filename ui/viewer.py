@@ -35,6 +35,10 @@ from PyQt6.QtWidgets import (
 from core import thumbnail
 from core.models import RASTER_EXTENSIONS, Photo
 
+from . import icons
+from .glass import GlassSurface, apply_win11_window_chrome
+from .theme import ThemeConfig, ThemePalette, theme_manager
+
 #: Longest edge a raster image is decoded to.  Prevents multi-hundred-megabyte
 #: pixmaps for very high resolution files while keeping detail for zooming.
 _MAX_DECODE_EDGE = 6000
@@ -61,10 +65,15 @@ class ZoomView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setBackgroundBrush(QColor("#0b0d10"))
+        self.setBackgroundBrush(QColor(theme_manager().palette.viewer_bg))
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
+        theme_manager().changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
+        self.setBackgroundBrush(QColor(palette.viewer_bg))
 
     # -- content -----------------------------------------------------------
     def set_pixmap(self, pixmap: QPixmap) -> None:
@@ -158,10 +167,11 @@ class ImageViewer(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        header = QWidget()
+        header = GlassSurface(role="viewer_header")
         header.setObjectName("ViewerHeader")
         header_l = QHBoxLayout(header)
         header_l.setContentsMargins(16, 10, 16, 10)
+        header_l.setSpacing(10)
         self.title = QLabel()
         self.title.setObjectName("ViewerTitle")
         header_l.addWidget(self.title, 1)
@@ -173,37 +183,77 @@ class ImageViewer(QDialog):
         self.view = ZoomView()
         root.addWidget(self.view, 1)
 
-        footer = QWidget()
+        footer = GlassSurface(role="viewer_footer")
         footer.setObjectName("ViewerFooter")
         footer_l = QHBoxLayout(footer)
-        footer_l.setContentsMargins(16, 10, 16, 10)
+        footer_l.setContentsMargins(16, 9, 16, 9)
         footer_l.setSpacing(8)
 
-        self.prev_btn = QPushButton("‹")
-        self.prev_btn.setObjectName("Ghost")
-        self.prev_btn.setFixedWidth(40)
+        self.prev_btn = QPushButton()
+        self.prev_btn.setObjectName("IconButton")
+        self.prev_btn.setIconSize(QSize(16, 16))
+        self.prev_btn.setFixedSize(34, 32)
+        self.prev_btn.setToolTip("Предыдущая (←)")
+        self.prev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.prev_btn.clicked.connect(lambda: self.navigate(-1))
         footer_l.addWidget(self.prev_btn)
 
-        self.next_btn = QPushButton("›")
-        self.next_btn.setObjectName("Ghost")
-        self.next_btn.setFixedWidth(40)
+        self.next_btn = QPushButton()
+        self.next_btn.setObjectName("IconButton")
+        self.next_btn.setIconSize(QSize(16, 16))
+        self.next_btn.setFixedSize(34, 32)
+        self.next_btn.setToolTip("Следующая (→)")
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.next_btn.clicked.connect(lambda: self.navigate(1))
         footer_l.addWidget(self.next_btn)
 
+        div = QFrame()
+        div.setObjectName("ToolbarDivider")
+        footer_l.addWidget(div)
+
+        self.zoom_out_btn = QPushButton()
+        self.zoom_out_btn.setObjectName("IconButton")
+        self.zoom_out_btn.setIconSize(QSize(15, 15))
+        self.zoom_out_btn.setFixedSize(32, 32)
+        self.zoom_out_btn.setToolTip("Уменьшить (−)")
+        self.zoom_out_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.zoom_out_btn.clicked.connect(lambda: self.view.zoom_by(1 / _ZOOM_STEP))
+        footer_l.addWidget(self.zoom_out_btn)
+
         self.fit_btn = QPushButton("По размеру")
         self.fit_btn.setObjectName("Ghost")
+        self.fit_btn.setToolTip("Подогнать к окну (0)")
+        self.fit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fit_btn.clicked.connect(self.view.fit_to_window)
         footer_l.addWidget(self.fit_btn)
 
+        self.actual_btn = QPushButton("100%")
+        self.actual_btn.setObjectName("Ghost")
+        self.actual_btn.setToolTip("Оригинальный размер (1)")
+        self.actual_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.actual_btn.clicked.connect(self.view.actual_size)
+        footer_l.addWidget(self.actual_btn)
+
+        self.zoom_in_btn = QPushButton()
+        self.zoom_in_btn.setObjectName("IconButton")
+        self.zoom_in_btn.setIconSize(QSize(15, 15))
+        self.zoom_in_btn.setFixedSize(32, 32)
+        self.zoom_in_btn.setToolTip("Увеличить (+)")
+        self.zoom_in_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.zoom_in_btn.clicked.connect(lambda: self.view.zoom_by(_ZOOM_STEP))
+        footer_l.addWidget(self.zoom_in_btn)
+
         self.zoom_label = QLabel()
         self.zoom_label.setObjectName("Muted")
+        self.zoom_label.setMinimumWidth(44)
         footer_l.addWidget(self.zoom_label)
         self.view.zoomed.connect(lambda percent: self.zoom_label.setText(f"{percent}%"))
 
         footer_l.addStretch(1)
 
         close_btn = QPushButton("Закрыть")
+        close_btn.setObjectName("Ghost")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.clicked.connect(self.accept)
         footer_l.addWidget(close_btn)
         root.addWidget(footer)
@@ -220,7 +270,25 @@ class ImageViewer(QDialog):
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(slot)
 
+        self._refresh_icons(theme_manager().palette)
+        theme_manager().changed.connect(self._on_theme_changed)
+
         self._load()
+
+    def _refresh_icons(self, palette: ThemePalette) -> None:
+        self.prev_btn.setIcon(icons.chevron_left_icon(palette.text))
+        self.next_btn.setIcon(icons.chevron_right_icon(palette.text))
+        self.zoom_out_btn.setIcon(icons.zoom_out_icon(palette.text))
+        self.zoom_in_btn.setIcon(icons.zoom_in_icon(palette.text))
+
+    def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
+        self._refresh_icons(palette)
+        apply_win11_window_chrome(self, config.is_dark, config.effective_glass)
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        cfg = theme_manager().config
+        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
 
     # -- navigation --------------------------------------------------------
     def navigate(self, delta: int) -> None:
@@ -301,8 +369,6 @@ class ImageViewer(QDialog):
 
     def _set_placeholder(self, text: str) -> None:
         self.view.set_pixmap(QPixmap())
-        # A pixmap-less scene shows the background; overlay is not needed for
-        # the MVP, but the title carries the reason.
         self.zoom_label.setText("")
         self.title.setText(text)
         self.counter.setText(f"{self._index + 1} / {len(self._photos)}")

@@ -27,6 +27,9 @@ from PyQt6.QtWidgets import (
 from core.catalog import Catalog
 from core.models import Photo
 
+from .glass import apply_win11_window_chrome
+from .theme import theme_manager
+
 
 class TagAssignDialog(QDialog):
     """Pick tags (grouped by category) to apply to a single photo."""
@@ -79,6 +82,11 @@ class TagAssignDialog(QDialog):
         root.addWidget(buttons)
 
         self._rebuild()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        cfg = theme_manager().config
+        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
 
     # -- content -----------------------------------------------------------
     def _rebuild(self, preserve: Optional[set[int]] = None) -> None:
@@ -214,6 +222,11 @@ class TagManagerDialog(QDialog):
         self.btn_delete.clicked.connect(self._delete)
 
         self.reload()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        cfg = theme_manager().config
+        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
 
     # -- data --------------------------------------------------------------
     def reload(self) -> None:

@@ -6,20 +6,43 @@ import datetime as _dt
 from collections import OrderedDict
 from typing import Optional
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
-from PyQt6.QtWidgets import QListWidget, QListWidgetItem, QMenu, QWidget
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+)
+from PyQt6.QtWidgets import (
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QStyle,
+    QStyledItemDelegate,
+    QWidget,
+)
 
 from core import paths
 from core.models import Photo
 from core.thumbnail import THUMB_ASPECT
 
+from .theme import ThemeConfig, ThemePalette, theme_manager
+
 DEFAULT_ICON_SIZE = 200
 MIN_ICON_SIZE = 120
 MAX_ICON_SIZE = 340
 _TEXT_HEIGHT = 24
-_HEADER_HEIGHT = 34
+_HEADER_HEIGHT = 36
 _ICON_CACHE_LIMIT = 3000
+
+_GROUP_COUNT_ROLE = Qt.ItemDataRole.UserRole + 1
+_MISSING_ROLE = Qt.ItemDataRole.UserRole + 2
 
 #: Russian month names (nominative → genitive) for date-group headers.
 _MONTHS = (
@@ -69,25 +92,243 @@ def _group_by_date(photos: list[Photo]) -> "OrderedDict[str, list[Photo]]":
         groups.setdefault(_date_group_label(photo.date_taken), []).append(photo)
     return groups
 
+
 # Context-menu action names emitted through :attr:`context_action`.
 ACTION_OPEN = "open"
 ACTION_EXPLORER = "explorer"
 ACTION_COPY_PATH = "copy_path"
 
 
-def _placeholder_icon() -> QIcon:
+def _placeholder_icon(palette: Optional[ThemePalette] = None) -> QIcon:
     """A neutral 4:3 placeholder shown when a thumbnail is unavailable."""
+    pal = palette or theme_manager().palette
     width = 320
     height = round(width / THUMB_ASPECT)
     pix = QPixmap(width, height)
-    pix.fill(QColor("#2a2d34"))
+    pix.fill(QColor(pal.placeholder_bg))
     painter = QPainter(pix)
-    painter.setPen(QColor("#4a4f5a"))
-    painter.drawRect(10, 10, width - 20, height - 20)
-    painter.drawLine(10, 10, width - 10, height - 10)
-    painter.drawLine(width - 10, 10, 10, height - 10)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    pen = QPen(QColor(pal.placeholder_stroke), 2.0)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    # Minimal camera/frame glyph in the centre
+    cx, cy = width / 2.0, height / 2.0
+    painter.drawRoundedRect(QRectF(cx - 34, cy - 24, 68, 48), 8.0, 8.0)
+    painter.drawEllipse(QRectF(cx - 18, cy - 12, 10, 10))
+    skyline = QPainterPath()
+    skyline.moveTo(cx - 26, cy + 16)
+    skyline.lineTo(cx - 8, cy - 2)
+    skyline.lineTo(cx + 4, cy + 10)
+    skyline.lineTo(cx + 15, cy)
+    skyline.lineTo(cx + 26, cy + 16)
+    painter.drawPath(skyline)
     painter.end()
     return QIcon(pix)
+
+
+class _GalleryItemDelegate(QStyledItemDelegate):
+    """Paints photography-friendly rounded thumbnails and crisp date headers."""
+
+    def __init__(self, gallery: "Gallery"):
+        super().__init__(gallery)
+        self._gallery = gallery
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        mgr = theme_manager()
+        pal = mgr.palette
+        glass = mgr.config.effective_glass
+
+        photo_id = index.data(Qt.ItemDataRole.UserRole)
+        if photo_id is None:
+            self._paint_header(painter, option, index, pal)
+        else:
+            self._paint_photo(painter, option, index, pal, glass)
+
+    def _paint_header(
+        self, painter: QPainter, option, index, pal: ThemePalette
+    ) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        rect = QRectF(option.rect)
+        title = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        count = index.data(_GROUP_COUNT_ROLE)
+
+        font = QFont(option.font)
+        font.setPointSizeF(9.8)
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        fm = QFontMetrics(font)
+
+        left_pad = 6.0
+        text_y = rect.top() + 8.0
+        text_h = rect.height() - 10.0
+        title_w = float(fm.horizontalAdvance(title))
+
+        painter.setPen(QColor(pal.text_strong))
+        painter.drawText(
+            QRectF(rect.left() + left_pad, text_y, title_w + 6.0, text_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            title,
+        )
+
+        cursor_x = rect.left() + left_pad + title_w + 10.0
+
+        if count is not None:
+            count_text = str(count)
+            cfont = QFont(option.font)
+            cfont.setPointSizeF(8.5)
+            cfont.setWeight(QFont.Weight.Medium)
+            painter.setFont(cfont)
+            cfm = QFontMetrics(cfont)
+            cw = float(cfm.horizontalAdvance(count_text))
+            painter.setPen(QColor(pal.muted))
+            painter.drawText(
+                QRectF(cursor_x, text_y, cw + 4.0, text_h),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                count_text,
+            )
+            cursor_x += cw + 14.0
+
+        # Delicate fading hairline rule to the right
+        line_right = rect.right() - 8.0
+        if line_right - cursor_x > 24.0:
+            line_y = text_y + text_h / 2.0 + 0.5
+            grad = QLinearGradient(cursor_x, line_y, line_right, line_y)
+            ir, ig, ib = pal.ink_rgb
+            alpha = 26 if pal.is_dark else 24
+            grad.setColorAt(0.0, QColor(ir, ig, ib, alpha))
+            grad.setColorAt(0.85, QColor(ir, ig, ib, alpha // 2))
+            grad.setColorAt(1.0, QColor(ir, ig, ib, 0))
+            painter.setPen(QPen(grad, 1.0))
+            painter.drawLine(QPointF(cursor_x, line_y), QPointF(line_right, line_y))
+
+        painter.restore()
+
+    def _paint_photo(
+        self,
+        painter: QPainter,
+        option,
+        index,
+        pal: ThemePalette,
+        glass: float,
+    ) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        cell = QRectF(option.rect).adjusted(4.0, 4.0, -4.0, -4.0)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
+        ar, ag, ab = pal.accent_rgb
+        ir, ig, ib = pal.ink_rgb
+
+        # Card surface on hover / selection
+        card_path = QPainterPath()
+        card_path.addRoundedRect(cell, 10.0, 10.0)
+        if selected:
+            fill_a = 48 if pal.is_dark else 26
+            painter.fillPath(card_path, QColor(ar, ag, ab, fill_a))
+            if glass > 0.0:
+                sheen = QLinearGradient(cell.topLeft(), cell.bottomLeft())
+                sheen.setColorAt(
+                    0.0,
+                    QColor(255, 255, 255, int(round((24 if pal.is_dark else 90) * glass))),
+                )
+                sheen.setColorAt(0.45, QColor(255, 255, 255, 0))
+                painter.fillPath(card_path, sheen)
+            painter.setPen(QPen(QColor(ar, ag, ab, 175 if pal.is_dark else 160), 1.5))
+            painter.drawPath(card_path)
+        elif hovered:
+            painter.fillPath(
+                card_path, QColor(ir, ig, ib, 14 if pal.is_dark else 11)
+            )
+            painter.setPen(QPen(QColor(ir, ig, ib, 26 if pal.is_dark else 22), 1.0))
+            painter.drawPath(card_path)
+
+        # Thumbnail box (exact 4:3 aspect)
+        icon_sz = self._gallery.iconSize()
+        pad_x = (cell.width() - icon_sz.width()) / 2.0
+        thumb_rect = QRectF(
+            cell.left() + max(5.0, pad_x),
+            cell.top() + 6.0,
+            min(float(icon_sz.width()), cell.width() - 10.0),
+            min(float(icon_sz.height()), cell.height() - _TEXT_HEIGHT - 12.0),
+        )
+
+        thumb_path = QPainterPath()
+        thumb_path.addRoundedRect(thumb_rect, 7.0, 7.0)
+
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if isinstance(icon, QIcon) and not icon.isNull():
+            dpr = painter.device().devicePixelRatioF() if painter.device() else 1.0
+            pm = icon.pixmap(
+                QSize(
+                    max(1, round(thumb_rect.width() * dpr)),
+                    max(1, round(thumb_rect.height() * dpr)),
+                )
+            )
+            painter.save()
+            painter.setClipPath(thumb_path)
+            if not pm.isNull():
+                painter.drawPixmap(thumb_rect, pm, QRectF(pm.rect()))
+            else:
+                painter.fillRect(thumb_rect, QColor(pal.placeholder_bg))
+            painter.restore()
+        else:
+            painter.fillPath(thumb_path, QColor(pal.placeholder_bg))
+
+        # Crisp 1px inner frame around thumbnail so bright/dark photos never bleed
+        if selected:
+            painter.setPen(QPen(QColor(pal.accent), 1.8))
+        else:
+            frame_a = 26 if pal.is_dark else 28
+            painter.setPen(QPen(QColor(ir, ig, ib, frame_a), 1.0))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(thumb_path)
+
+        # Missing-file indicator badge
+        if index.data(_MISSING_ROLE):
+            badge = QRectF(thumb_rect.right() - 22.0, thumb_rect.top() + 6.0, 16.0, 16.0)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(pal.amber))
+            painter.drawEllipse(badge)
+            bf = QFont(option.font)
+            bf.setPointSizeF(8.0)
+            bf.setWeight(QFont.Weight.Bold)
+            painter.setFont(bf)
+            painter.setPen(QColor("#111317"))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, "!")
+
+        # Filename caption below thumbnail
+        name = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        caption_rect = QRectF(
+            cell.left() + 6.0,
+            thumb_rect.bottom() + 4.0,
+            cell.width() - 12.0,
+            max(16.0, cell.bottom() - thumb_rect.bottom() - 6.0),
+        )
+        cfont = QFont(option.font)
+        cfont.setPointSizeF(8.8)
+        cfont.setWeight(
+            QFont.Weight.Medium if selected else QFont.Weight.Normal
+        )
+        painter.setFont(cfont)
+        elided = QFontMetrics(cfont).elidedText(
+            name, Qt.TextElideMode.ElideMiddle, int(caption_rect.width())
+        )
+        painter.setPen(
+            QColor(pal.text_strong if selected else pal.text_secondary)
+        )
+        painter.drawText(
+            caption_rect,
+            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter,
+            elided,
+        )
+
+        painter.restore()
 
 
 class Gallery(QListWidget):
@@ -112,6 +353,8 @@ class Gallery(QListWidget):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.setMouseTracking(True)
+        self.setItemDelegate(_GalleryItemDelegate(self))
 
         self._placeholder = _placeholder_icon()
         self._photo_ids: list[int] = []
@@ -125,6 +368,17 @@ class Gallery(QListWidget):
         # some platforms, which would open the viewer unexpectedly.
         self.itemDoubleClicked.connect(self._on_activated)
         self.customContextMenuRequested.connect(self._show_context_menu)
+        theme_manager().changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
+        old_placeholder = self._placeholder
+        self._placeholder = _placeholder_icon(palette)
+        for i in range(self.count()):
+            item = self.item(i)
+            if item.data(Qt.ItemDataRole.UserRole) is not None:
+                if item.icon().cacheKey() == old_placeholder.cacheKey():
+                    item.setIcon(self._placeholder)
+        self.viewport().update()
 
     # -- appearance --------------------------------------------------------
     def set_icon_size(self, edge: int) -> None:
@@ -136,7 +390,7 @@ class Gallery(QListWidget):
         self._icon_size = edge
         self.setIconSize(_cell_size(edge))
         cell_h = round(edge / THUMB_ASPECT)
-        self._photo_size_hint = QSize(edge + 20, cell_h + _TEXT_HEIGHT + 16)
+        self._photo_size_hint = QSize(edge + 20, cell_h + _TEXT_HEIGHT + 18)
         self._relayout_items()
 
     def icon_size(self) -> int:
@@ -149,7 +403,7 @@ class Gallery(QListWidget):
         so they always occupy their own line and force the grid to wrap.
         """
         width = self.viewport().width() or self.width()
-        header_width = max(width, 1)
+        header_width = max(width - 4, 1)
         photo_hint = self._photo_size_hint if self._photo_size_hint.width() else None
         for i in range(self.count()):
             item = self.item(i)
@@ -173,21 +427,15 @@ class Gallery(QListWidget):
             self.clear()
             self._photo_ids = []
             width = self.viewport().width() or self.width()
-            header_width = max(width, 1)
+            header_width = max(width - 4, 1)
             photo_hint = self._photo_size_hint
 
             for label, group in _group_by_date(photos).items():
                 header = QListWidgetItem(label)
                 header.setData(Qt.ItemDataRole.UserRole, None)
+                header.setData(_GROUP_COUNT_ROLE, len(group))
                 # Enabled but not selectable/focusable: a pure separator row.
                 header.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                header.setTextAlignment(
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
-                )
-                header.setForeground(QColor("#9aa0aa"))
-                font = header.font()
-                font.setBold(True)
-                header.setFont(font)
                 if photo_hint.width():
                     header.setSizeHint(QSize(header_width, _HEADER_HEIGHT))
                 self.addItem(header)
@@ -195,10 +443,8 @@ class Gallery(QListWidget):
                 for photo in group:
                     item = QListWidgetItem(self._icon_for(photo), photo.file_name)
                     item.setData(Qt.ItemDataRole.UserRole, photo.id)
+                    item.setData(_MISSING_ROLE, bool(photo.is_missing))
                     item.setToolTip(self._tooltip(photo))
-                    item.setTextAlignment(
-                        Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom
-                    )
                     if photo_hint.width():
                         item.setSizeHint(photo_hint)
                     self.addItem(item)

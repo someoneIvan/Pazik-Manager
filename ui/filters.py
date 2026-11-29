@@ -1,10 +1,10 @@
-"""Right-hand filter panel (date range, camera, availability)."""
+"""Right-hand filter panel (shooting date range and camera model)."""
 
 from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import QDate, QSize, pyqtSignal
+from PyQt6.QtCore import QDate, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import icons
+from .theme import ThemeConfig, ThemePalette, theme_manager
 
 #: Sentinel values for the date editors: showing the minimum date renders the
 #: "special value text" (an em dash) instead of a real date.
@@ -35,67 +36,79 @@ class FilterPanel(QWidget):
         self._loading = False
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
+        root.setContentsMargins(14, 12, 14, 10)
         root.setSpacing(8)
 
         header = QHBoxLayout()
         header.setSpacing(6)
-        header_icon = QLabel()
-        header_icon.setPixmap(icons.filter_icon().pixmap(QSize(14, 14)))
-        header.addWidget(header_icon)
+        self._header_icon = QLabel()
+        header.addWidget(self._header_icon)
         title = QLabel("ФИЛЬТРЫ")
         title.setObjectName("SectionTitle")
         header.addWidget(title)
         header.addStretch(1)
         self.reset_btn = QPushButton("Сбросить")
-        self.reset_btn.setObjectName("Ghost")
+        self.reset_btn.setObjectName("CompactGhost")
         self.reset_btn.setToolTip("Сбросить все фильтры")
+        self.reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reset_btn.clicked.connect(self.reset)
         header.addWidget(self.reset_btn)
         root.addLayout(header)
 
         # --- date range ---------------------------------------------------
         date_card, date_layout = self._card()
-        date_layout.addLayout(self._group_label(icons.calendar_icon(), "Дата съёмки"))
-        date_row = QHBoxLayout()
-        date_row.setSpacing(6)
+        date_hdr, self._date_icon = self._group_label("Дата съёмки")
+        date_layout.addLayout(date_hdr)
 
-        self.date_from = self._make_date_edit()
-        self.enable_from = QCheckBox("с")
+        from_row = QHBoxLayout()
+        from_row.setSpacing(8)
+        self.enable_from = QCheckBox("С")
+        self.enable_from.setFixedWidth(44)
         self.enable_from.toggled.connect(self._on_from_toggled)
-        date_row.addWidget(self.enable_from)
-        date_row.addWidget(self.date_from, 1)
+        self.date_from = self._make_date_edit()
+        from_row.addWidget(self.enable_from)
+        from_row.addWidget(self.date_from, 1)
+        date_layout.addLayout(from_row)
 
-        self.date_to = self._make_date_edit()
-        self.enable_to = QCheckBox("по")
+        to_row = QHBoxLayout()
+        to_row.setSpacing(8)
+        self.enable_to = QCheckBox("По")
+        self.enable_to.setFixedWidth(44)
         self.enable_to.toggled.connect(self._on_to_toggled)
-        date_row.addWidget(self.enable_to)
-        date_row.addWidget(self.date_to, 1)
-        date_layout.addLayout(date_row)
+        self.date_to = self._make_date_edit()
+        to_row.addWidget(self.enable_to)
+        to_row.addWidget(self.date_to, 1)
+        date_layout.addLayout(to_row)
         root.addWidget(date_card)
 
         # --- camera -------------------------------------------------------
         camera_card, camera_layout = self._card()
-        camera_layout.addLayout(self._group_label(icons.camera_icon(), "Камера"))
+        camera_hdr, self._camera_icon = self._group_label("Камера")
+        camera_layout.addLayout(camera_hdr)
         self.camera = QComboBox()
         self.camera.addItem("Любая", None)
         self.camera.currentIndexChanged.connect(self._emit)
         camera_layout.addWidget(self.camera)
         root.addWidget(camera_card)
 
-        # --- availability -------------------------------------------------
-        state_card, state_layout = self._card()
-        state_layout.addLayout(self._group_label(icons.check_circle_icon(), "Состояние"))
-        self.only_missing = QCheckBox("Только отсутствующие файлы")
-        self.only_missing.toggled.connect(self._emit)
-        state_layout.addWidget(self.only_missing)
-
-        self.only_untagged = QCheckBox("Только без тегов")
-        self.only_untagged.toggled.connect(self._emit)
-        state_layout.addWidget(self.only_untagged)
-        root.addWidget(state_card)
-
         root.addStretch(1)
+
+        self._refresh_icons(theme_manager().palette)
+        theme_manager().changed.connect(self._on_theme_changed)
+
+    def _refresh_icons(self, palette: ThemePalette) -> None:
+        self._header_icon.setPixmap(
+            icons.filter_icon(palette.muted).pixmap(QSize(14, 14))
+        )
+        self._date_icon.setPixmap(
+            icons.calendar_icon(palette.muted).pixmap(QSize(14, 14))
+        )
+        self._camera_icon.setPixmap(
+            icons.camera_icon(palette.muted).pixmap(QSize(14, 14))
+        )
+
+    def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
+        self._refresh_icons(palette)
 
     # -- construction helpers ---------------------------------------------
     @staticmethod
@@ -103,22 +116,21 @@ class FilterPanel(QWidget):
         card = QFrame()
         card.setObjectName("FilterCard")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(10, 9, 10, 10)
-        layout.setSpacing(6)
+        layout.setContentsMargins(11, 9, 11, 10)
+        layout.setSpacing(7)
         return card, layout
 
     @staticmethod
-    def _group_label(icon, text: str) -> QHBoxLayout:
+    def _group_label(text: str) -> tuple[QHBoxLayout, QLabel]:
         row = QHBoxLayout()
         row.setSpacing(6)
         icon_label = QLabel()
-        icon_label.setPixmap(icon.pixmap(QSize(14, 14)))
         row.addWidget(icon_label)
         label = QLabel(text)
         label.setObjectName("Muted")
         row.addWidget(label)
         row.addStretch(1)
-        return row
+        return row, icon_label
 
     def _make_date_edit(self) -> QDateEdit:
         edit = QDateEdit()
@@ -153,8 +165,6 @@ class FilterPanel(QWidget):
             if self.enable_to.isChecked()
             else None,
             "camera_model": self.camera.currentData(),
-            "missing": True if self.only_missing.isChecked() else None,
-            "untagged": self.only_untagged.isChecked(),
         }
 
     def reset(self) -> None:
@@ -164,8 +174,6 @@ class FilterPanel(QWidget):
         self.date_from.setDate(_MIN_DATE)
         self.date_to.setDate(_MIN_DATE)
         self.camera.setCurrentIndex(0)
-        self.only_missing.setChecked(False)
-        self.only_untagged.setChecked(False)
         self._loading = False
         self._emit()
 

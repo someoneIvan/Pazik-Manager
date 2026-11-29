@@ -1,9 +1,9 @@
 """Main application window.
 
-Layout (per the specification):
+Layout:
 
     ┌──────────┬───────────────────────────────┬──────────────┐
-    │ sidebar  │  search bar (top)             │  filters     │
+    │ sidebar  │  search bar & tools (top)     │  filters     │
     │ (libs,   │  gallery of thumbnails        │  photo info  │
     │  tags)   │                               │              │
     └──────────┴───────────────────────────────┴──────────────┘
@@ -24,6 +24,7 @@ from PyQt6.QtGui import QAction, QDesktopServices, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -45,10 +46,12 @@ from core.models import Photo
 from . import icons
 from .filters import FilterPanel
 from .gallery import ACTION_COPY_PATH, ACTION_EXPLORER, ACTION_OPEN, Gallery
+from .glass import GlassSurface, apply_win11_window_chrome
 from .photo_info import PhotoInfo
+from .settings_dialog import SettingsDialog
 from .sidebar import Sidebar
 from .tag_editor import TagManagerDialog
-from .theme import IconProvider, load_stylesheet
+from .theme import IconProvider, ThemeConfig, ThemePalette, theme_manager
 from .viewer import ImageViewer
 from .workers import ScanWorker
 
@@ -91,6 +94,8 @@ class MainWindow(QMainWindow):
         self._build_shortcuts()
         self._apply_theme()
 
+        theme_manager().changed.connect(self._on_theme_changed)
+
         # Initial data load
         self.sidebar.reload()
         self._reload_camera_models()
@@ -110,29 +115,35 @@ class MainWindow(QMainWindow):
         self.sidebar.relocate_library_requested.connect(self.relocate_library)
         self.sidebar.remove_library_requested.connect(self.remove_library)
 
-        # --- top bar ------------------------------------------------------
-        top = QWidget()
-        top.setObjectName("TopBar")
-        top_h = QHBoxLayout(top)
-        top_h.setContentsMargins(14, 10, 14, 10)
-        top_h.setSpacing(10)
+        # --- top bar (restrained Liquid Glass chrome) ---------------------
+        self.top_bar = GlassSurface(role="topbar")
+        self.top_bar.setObjectName("TopBar")
+        top_h = QHBoxLayout(self.top_bar)
+        top_h.setContentsMargins(14, 8, 14, 8)
+        top_h.setSpacing(8)
 
         self.search = QLineEdit()
         self.search.setObjectName("SearchField")
         self.search.setPlaceholderText("Поиск по имени, тегу, камере…  (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
+        self._search_icon_action = self.search.addAction(
+            icons.search_icon(), QLineEdit.ActionPosition.LeadingPosition
+        )
         self.search.textChanged.connect(self._on_search_changed)
         top_h.addWidget(self.search, 1)
 
-        zoom_label = QLabel("Масштаб")
-        zoom_label.setObjectName("Muted")
-        top_h.addWidget(zoom_label)
+        top_h.addWidget(self._toolbar_divider())
+
+        # Compact photographic thumbnail zoom control
+        self._zoom_small_lbl = QLabel()
+        self._zoom_small_lbl.setToolTip("Меньше миниатюры")
+        top_h.addWidget(self._zoom_small_lbl)
 
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(120, 340)
         self.zoom_slider.setSingleStep(10)
         self.zoom_slider.setPageStep(40)
-        self.zoom_slider.setFixedWidth(130)
+        self.zoom_slider.setFixedWidth(116)
         self.zoom_slider.setToolTip("Размер миниатюр")
         try:
             saved_zoom = int(self.settings.value("gallery/icon_size", _ZOOM_DEFAULT))
@@ -143,25 +154,41 @@ class MainWindow(QMainWindow):
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         top_h.addWidget(self.zoom_slider)
 
+        self._zoom_large_lbl = QLabel()
+        self._zoom_large_lbl.setToolTip("Крупнее миниатюры")
+        top_h.addWidget(self._zoom_large_lbl)
+
+        top_h.addWidget(self._toolbar_divider())
+
         self.rescan_btn = QPushButton("Обновить")
         self.rescan_btn.setObjectName("Ghost")
+        self.rescan_btn.setIconSize(QSize(15, 15))
         self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
+        self.rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.rescan_btn.clicked.connect(self._on_rescan_clicked)
         top_h.addWidget(self.rescan_btn)
 
         self.add_btn = QPushButton("Добавить папку")
         self.add_btn.setObjectName("Primary")
-        self.add_btn.setIcon(icons.folder_plus_icon("#ffffff"))
-        self.add_btn.setIconSize(QSize(16, 16))
+        self.add_btn.setIconSize(QSize(15, 15))
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(self.add_library)
         top_h.addWidget(self.add_btn)
 
+        self.settings_btn = QPushButton()
+        self.settings_btn.setObjectName("IconButton")
+        self.settings_btn.setIconSize(QSize(16, 16))
+        self.settings_btn.setFixedSize(34, 34)
+        self.settings_btn.setToolTip("Настройки оформления (Ctrl+,)")
+        self.settings_btn.setAccessibleName("Настройки оформления")
+        self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.settings_btn.clicked.connect(self.open_settings)
+        top_h.addWidget(self.settings_btn)
+
         self.fullscreen_btn = QPushButton()
         self.fullscreen_btn.setObjectName("IconButton")
-        self.fullscreen_btn.setIcon(icons.fullscreen_icon())
-        self.fullscreen_btn.setIconSize(QSize(18, 18))
-        self.fullscreen_btn.setFixedSize(38, 38)
+        self.fullscreen_btn.setIconSize(QSize(16, 16))
+        self.fullscreen_btn.setFixedSize(34, 34)
         self.fullscreen_btn.setToolTip("Полноэкранный режим (F11)")
         self.fullscreen_btn.setAccessibleName("Полноэкранный режим")
         self.fullscreen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -174,6 +201,10 @@ class MainWindow(QMainWindow):
         self.gallery.photo_selected.connect(self._on_photo_selected)
         self.gallery.photo_activated.connect(self._open_viewer)
         self.gallery.context_action.connect(self._on_gallery_context_action)
+        self.gallery.verticalScrollBar().valueChanged.connect(
+            self.top_bar.invalidate_backdrop
+        )
+        self.top_bar.set_backdrop_source(self.gallery.viewport())
 
         self.empty_label = QLabel()
         self.empty_label.setObjectName("EmptyState")
@@ -189,9 +220,9 @@ class MainWindow(QMainWindow):
         self.photo_info.open_requested.connect(self._open_viewer)
         self.photo_info.explorer_requested.connect(self._show_in_explorer_by_id)
 
-        right = QWidget()
+        right = GlassSurface(role="right_panel")
         right.setObjectName("RightPanel")
-        right.setMinimumWidth(300)
+        right.setMinimumWidth(292)
         right_l = QVBoxLayout(right)
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(0)
@@ -201,15 +232,16 @@ class MainWindow(QMainWindow):
         right_split.addWidget(self.photo_info)
         right_split.setStretchFactor(0, 0)
         right_split.setStretchFactor(1, 1)
-        right_split.setSizes([320, 520])
+        right_split.setSizes([195, 645])
         right_l.addWidget(right_split)
 
         # --- assembly -----------------------------------------------------
         center = QWidget()
+        center.setObjectName("GalleryHost")
         center_l = QVBoxLayout(center)
         center_l.setContentsMargins(0, 0, 0, 0)
         center_l.setSpacing(0)
-        center_l.addWidget(top)
+        center_l.addWidget(self.top_bar)
         center_l.addWidget(self.gallery, 1)
         center_l.addWidget(self.empty_label, 1)
 
@@ -220,7 +252,7 @@ class MainWindow(QMainWindow):
         main_splitter.setStretchFactor(0, 0)
         main_splitter.setStretchFactor(1, 1)
         main_splitter.setStretchFactor(2, 0)
-        main_splitter.setSizes([270, 790, 330])
+        main_splitter.setSizes([222, 828, 310])
         main_splitter.setChildrenCollapsible(False)
         self.setCentralWidget(main_splitter)
 
@@ -236,30 +268,59 @@ class MainWindow(QMainWindow):
         self.count_label.setObjectName("Muted")
         self.statusBar().addPermanentWidget(self.count_label)
 
+        self._refresh_toolbar_icons(theme_manager().palette)
+
+    @staticmethod
+    def _toolbar_divider() -> QFrame:
+        div = QFrame()
+        div.setObjectName("ToolbarDivider")
+        return div
+
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("&Файл")
-        file_menu.addAction(self._action("Добавить папку…", self.add_library,
-                                         QKeySequence.StandardKey.Open))
-        file_menu.addAction(self._action("Обновить библиотеки", self.rescan_all,
-                                         QKeySequence("F5")))
-        file_menu.addAction(self._action("Пересоздать миниатюры…", self.regenerate_thumbnails))
+        file_menu.addAction(
+            self._action("Добавить папку…", self.add_library, QKeySequence.StandardKey.Open)
+        )
+        file_menu.addAction(
+            self._action("Обновить библиотеки", self.rescan_all, QKeySequence("F5"))
+        )
+        file_menu.addAction(
+            self._action("Пересоздать миниатюры…", self.regenerate_thumbnails)
+        )
         file_menu.addSeparator()
-        file_menu.addAction(self._action("Выход", self.close,
-                                         QKeySequence.StandardKey.Quit))
+        file_menu.addAction(
+            self._action("Настройки оформления…", self.open_settings, QKeySequence("Ctrl+,"))
+        )
+        file_menu.addSeparator()
+        file_menu.addAction(
+            self._action("Выход", self.close, QKeySequence.StandardKey.Quit)
+        )
 
         view_menu = self.menuBar().addMenu("&Просмотр")
-        view_menu.addAction(self._action("Открыть фотографию", self._open_current, 
-                                         QKeySequence("Return")))
-        view_menu.addAction(self._action("Полноэкранный режим", self.toggle_fullscreen,
-                                         QKeySequence("F11")))
-        view_menu.addAction(self._action("Найти", self._focus_search,
-                                         QKeySequence.StandardKey.Find))
+        view_menu.addAction(
+            self._action("Открыть фотографию", self._open_current, QKeySequence("Return"))
+        )
+        view_menu.addAction(
+            self._action("Полноэкранный режим", self.toggle_fullscreen, QKeySequence("F11"))
+        )
+        view_menu.addAction(
+            self._action("Найти", self._focus_search, QKeySequence.StandardKey.Find)
+        )
+        view_menu.addSeparator()
+        view_menu.addAction(
+            self._action("Переключить тёмную/светлую тему", self.toggle_theme)
+        )
+        view_menu.addAction(
+            self._action("Настройки оформления…", self.open_settings)
+        )
 
         tags_menu = self.menuBar().addMenu("&Теги")
-        tags_menu.addAction(self._action("Менеджер тегов…", self.open_tag_manager,
-                                         QKeySequence("Ctrl+T")))
-        tags_menu.addAction(self._action("Назначить теги…", self._assign_tags_current,
-                                         QKeySequence("Ctrl+Shift+T")))
+        tags_menu.addAction(
+            self._action("Менеджер тегов…", self.open_tag_manager, QKeySequence("Ctrl+T"))
+        )
+        tags_menu.addAction(
+            self._action("Назначить теги…", self._assign_tags_current, QKeySequence("Ctrl+Shift+T"))
+        )
 
         help_menu = self.menuBar().addMenu("&Справка")
         help_menu.addAction(self._action("ExifTool…", self._show_exiftool_info))
@@ -277,9 +338,48 @@ class MainWindow(QMainWindow):
         escape.activated.connect(self._on_escape)
 
     def _apply_theme(self) -> None:
-        qss = load_stylesheet()
-        if qss:
-            self.setStyleSheet(qss)
+        mgr = theme_manager()
+        mgr.apply_to_app()
+        self._refresh_toolbar_icons(mgr.palette)
+        apply_win11_window_chrome(
+            self, mgr.config.is_dark, mgr.config.effective_glass
+        )
+
+    def _refresh_toolbar_icons(self, palette: ThemePalette) -> None:
+        self._search_icon_action.setIcon(icons.search_icon(palette.muted))
+        self._zoom_small_lbl.setPixmap(
+            icons.grid_small_icon(palette.muted).pixmap(QSize(13, 13))
+        )
+        self._zoom_large_lbl.setPixmap(
+            icons.grid_large_icon(palette.muted).pixmap(QSize(14, 14))
+        )
+        self.add_btn.setIcon(icons.folder_plus_icon(palette.accent_text))
+        self.settings_btn.setIcon(icons.settings_icon(palette.text))
+        self.fullscreen_btn.setIcon(icons.fullscreen_icon(palette.text))
+        if self._is_scanning():
+            self.rescan_btn.setIcon(icons.stop_icon(palette.danger))
+        else:
+            self.rescan_btn.setIcon(icons.refresh_icon(palette.text_secondary))
+
+    def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
+        self._refresh_toolbar_icons(palette)
+        apply_win11_window_chrome(self, config.is_dark, config.effective_glass)
+        self.top_bar.invalidate_backdrop()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        cfg = theme_manager().config
+        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
+        self.top_bar.invalidate_backdrop()
+
+    # --------------------------------------------------------- appearance
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(self)
+        dialog.exec()
+
+    def toggle_theme(self) -> None:
+        mgr = theme_manager()
+        mgr.set_theme("light" if mgr.config.is_dark else "dark")
 
     # ---------------------------------------------------------- fullscreen
     def toggle_fullscreen(self) -> None:
@@ -611,11 +711,18 @@ class MainWindow(QMainWindow):
         self.progress.setVisible(False)
         self.progress.setRange(0, 100)
         self.rescan_btn.setText("Обновить")
+        self.rescan_btn.setIcon(
+            icons.refresh_icon(theme_manager().palette.text_secondary)
+        )
         self._refresh_gallery()
 
     def _set_scan_ui(self, scanning: bool) -> None:
+        pal = theme_manager().palette
         self.progress.setVisible(scanning)
         self.rescan_btn.setText("Остановить" if scanning else "Обновить")
+        self.rescan_btn.setIcon(
+            icons.stop_icon(pal.danger) if scanning else icons.refresh_icon(pal.text_secondary)
+        )
 
     def _on_rescan_clicked(self) -> None:
         if self._is_scanning():
@@ -654,6 +761,7 @@ class MainWindow(QMainWindow):
 
     def _on_zoom_changed(self, value: int) -> None:
         self.gallery.set_icon_size(value)
+        self.top_bar.invalidate_backdrop()
 
     def _on_photo_selected(self, photo_id: int) -> None:
         photo = self.catalog.get_photo(photo_id)
@@ -684,10 +792,6 @@ class MainWindow(QMainWindow):
         if values["date_to"]:
             query.date_to = values["date_to"]
         query.camera_model = values["camera_model"]
-        if values["missing"]:
-            query.missing = True
-        if values["untagged"]:
-            query.untagged = True
         return query
 
     def _refresh_gallery(self) -> None:
@@ -708,6 +812,7 @@ class MainWindow(QMainWindow):
 
         self._update_empty_state()
         self._update_count(len(photos))
+        self.top_bar.invalidate_backdrop()
 
     def _update_empty_state(self) -> None:
         has_photos = bool(self._photos)
@@ -720,10 +825,12 @@ class MainWindow(QMainWindow):
             self.empty_label.setText(
                 "Библиотека пуста\n\nДобавьте папку с фотографиями, чтобы начать"
             )
-        elif self._search_text or self._tag_id is not None or self._section not in (
-            "all",
-            "",
-        ) or any(self.filters.values().values()):
+        elif (
+            self._search_text
+            or self._tag_id is not None
+            or self._section not in ("all", "")
+            or any(self.filters.values().values())
+        ):
             self.empty_label.setText(
                 "Ничего не найдено\n\nИзмените запрос или сбросьте фильтры"
             )

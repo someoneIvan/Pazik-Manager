@@ -1,13 +1,13 @@
-"""Small vector icons drawn with QPainter.
+"""Crisp vector icons drawn with QPainter on a 24×24 grid.
 
-Keeping the icons in code means the sidebar needs no external image assets and
-the strokes stay crisp at any size / DPI.  All coordinates below are expressed
-on a 24×24 grid and scaled to the rendered pixmap.
+Icons adapt automatically to the active :class:`~ui.theme.ThemePalette` when
+``color`` is omitted, and cache their rendered pixmaps by resolved colour.
 """
 
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Optional
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import (
@@ -19,17 +19,24 @@ from PyQt6.QtGui import (
     QPixmap,
 )
 
-from .theme import ACCENT, MUTED, TEXT
+from .theme import current_palette
 
 _SIZE = 64
 _GRID = 24.0
-_STROKE = 1.8
+_STROKE = 1.75
 
-AMBER = "#e0a458"
+AMBER = "#e2a854"
 
 
-def _render(draw, color: str) -> QIcon:
-    """Rasterise *draw* (a callable painting on the 24×24 grid) into an icon."""
+def _resolve(color: Optional[str], role: str) -> str:
+    if color is not None:
+        return color
+    p = current_palette()
+    return getattr(p, role)
+
+
+def _render(draw, color: str, stroke: float = _STROKE) -> QIcon:
+    """Rasterise *draw* (painting on the 24×24 grid) into a crisp QIcon."""
     pixmap = QPixmap(_SIZE, _SIZE)
     pixmap.fill(Qt.GlobalColor.transparent)
 
@@ -37,7 +44,7 @@ def _render(draw, color: str) -> QIcon:
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.scale(_SIZE / _GRID, _SIZE / _GRID)
 
-    pen = QPen(QColor(color), _STROKE)
+    pen = QPen(QColor(color), stroke)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
@@ -79,14 +86,16 @@ def _tag_path() -> QPainterPath:
 
 
 @lru_cache(maxsize=None)
-def folder_icon(color: str = MUTED) -> QIcon:
-    """A plain folder outline (used for library rows)."""
+def _folder_cached(color: str) -> QIcon:
     return _render(lambda p: p.drawPath(_folder_path()), color)
 
 
+def folder_icon(color: Optional[str] = None) -> QIcon:
+    return _folder_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def folder_plus_icon(color: str = ACCENT) -> QIcon:
-    """Folder with a plus sign — the "add library" action."""
+def _folder_plus_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawPath(_folder_path())
         p.drawLine(QPointF(12.0, 10.8), QPointF(12.0, 16.2))
@@ -95,12 +104,15 @@ def folder_plus_icon(color: str = ACCENT) -> QIcon:
     return _render(draw, color)
 
 
+def folder_plus_icon(color: Optional[str] = None) -> QIcon:
+    return _folder_plus_cached(_resolve(color, "accent"))
+
+
 @lru_cache(maxsize=None)
-def photos_icon(color: str = MUTED) -> QIcon:
-    """Picture frame (all photographs)."""
+def _photos_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
-        p.drawRoundedRect(QRectF(3.0, 5.0, 18.0, 14.5), 2.0, 2.0)
-        p.drawEllipse(QRectF(7.0, 8.4, 2.6, 2.6))
+        p.drawRoundedRect(QRectF(3.0, 5.0, 18.0, 14.5), 2.2, 2.2)
+        p.drawEllipse(QRectF(7.0, 8.4, 2.5, 2.5))
         skyline = QPainterPath()
         skyline.moveTo(5.2, 16.8)
         skyline.lineTo(9.2, 12.4)
@@ -112,9 +124,12 @@ def photos_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def photos_icon(color: Optional[str] = None) -> QIcon:
+    return _photos_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def untagged_icon(color: str = MUTED) -> QIcon:
-    """Tag outline with a slash (photos without tags)."""
+def _untagged_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawPath(_tag_path())
         p.drawEllipse(QRectF(6.3, 6.3, 2.4, 2.4))
@@ -123,9 +138,12 @@ def untagged_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def untagged_icon(color: Optional[str] = None) -> QIcon:
+    return _untagged_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def missing_icon(color: str = AMBER) -> QIcon:
-    """Warning triangle (photos whose file is gone)."""
+def _missing_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         triangle = QPainterPath()
         triangle.moveTo(12.0, 3.8)
@@ -141,9 +159,12 @@ def missing_icon(color: str = AMBER) -> QIcon:
     return _render(draw, color)
 
 
+def missing_icon(color: Optional[str] = None) -> QIcon:
+    return _missing_cached(_resolve(color, "amber"))
+
+
 @lru_cache(maxsize=None)
-def tag_icon(color: str = MUTED) -> QIcon:
-    """Tag outline (tag manager button)."""
+def _tag_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawPath(_tag_path())
         p.drawEllipse(QRectF(6.3, 6.3, 2.4, 2.4))
@@ -151,9 +172,12 @@ def tag_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def tag_icon(color: Optional[str] = None) -> QIcon:
+    return _tag_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def fullscreen_icon(color: str = TEXT) -> QIcon:
-    """Four corners (full-screen toggle)."""
+def _fullscreen_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         corners = QPainterPath()
         corners.moveTo(4.0, 9.0)
@@ -180,9 +204,12 @@ def fullscreen_icon(color: str = TEXT) -> QIcon:
     return _render(draw, color)
 
 
+def fullscreen_icon(color: Optional[str] = None) -> QIcon:
+    return _fullscreen_cached(_resolve(color, "text"))
+
+
 @lru_cache(maxsize=None)
-def pin_icon(color: str = ACCENT) -> QIcon:
-    """Map pin (geotag)."""
+def _pin_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         pin = QPainterPath()
         pin.moveTo(12.0, 21.0)
@@ -197,9 +224,12 @@ def pin_icon(color: str = ACCENT) -> QIcon:
     return _render(draw, color)
 
 
+def pin_icon(color: Optional[str] = None) -> QIcon:
+    return _pin_cached(_resolve(color, "accent"))
+
+
 @lru_cache(maxsize=None)
-def edit_icon(color: str = MUTED) -> QIcon:
-    """Pencil (edit coordinates)."""
+def _edit_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         pencil = QPainterPath()
         pencil.moveTo(4.0, 20.0)
@@ -216,9 +246,12 @@ def edit_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def edit_icon(color: Optional[str] = None) -> QIcon:
+    return _edit_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def trash_icon(color: str = MUTED) -> QIcon:
-    """Trash can (remove geotag)."""
+def _trash_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawLine(QPointF(4.0, 6.8), QPointF(20.0, 6.8))
         lid = QPainterPath()
@@ -243,9 +276,12 @@ def trash_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def trash_icon(color: Optional[str] = None) -> QIcon:
+    return _trash_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def filter_icon(color: str = MUTED) -> QIcon:
-    """Sliders (filters)."""
+def _filter_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawLine(QPointF(4.0, 6.5), QPointF(20.0, 6.5))
         p.drawLine(QPointF(4.0, 12.0), QPointF(20.0, 12.0))
@@ -257,11 +293,14 @@ def filter_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def filter_icon(color: Optional[str] = None) -> QIcon:
+    return _filter_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def calendar_icon(color: str = MUTED) -> QIcon:
-    """Calendar (date filters)."""
+def _calendar_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
-        p.drawRoundedRect(QRectF(3.5, 5.0, 17.0, 15.0), 2.0, 2.0)
+        p.drawRoundedRect(QRectF(3.5, 5.0, 17.0, 15.0), 2.2, 2.2)
         p.drawLine(QPointF(3.5, 10.0), QPointF(20.5, 10.0))
         p.drawLine(QPointF(8.0, 3.2), QPointF(8.0, 7.0))
         p.drawLine(QPointF(16.0, 3.2), QPointF(16.0, 7.0))
@@ -274,9 +313,12 @@ def calendar_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def calendar_icon(color: Optional[str] = None) -> QIcon:
+    return _calendar_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def camera_icon(color: str = MUTED) -> QIcon:
-    """Camera body (camera filter / properties)."""
+def _camera_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawRoundedRect(QRectF(3.0, 7.2, 18.0, 12.8), 2.2, 2.2)
         bump = QPainterPath()
@@ -293,9 +335,12 @@ def camera_icon(color: str = MUTED) -> QIcon:
     return _render(draw, color)
 
 
+def camera_icon(color: Optional[str] = None) -> QIcon:
+    return _camera_cached(_resolve(color, "muted"))
+
+
 @lru_cache(maxsize=None)
-def check_circle_icon(color: str = MUTED) -> QIcon:
-    """Circle with a check mark (availability filter)."""
+def _check_circle_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawEllipse(QRectF(3.0, 3.0, 18.0, 18.0))
         check = QPainterPath()
@@ -305,6 +350,245 @@ def check_circle_icon(color: str = MUTED) -> QIcon:
         p.drawPath(check)
 
     return _render(draw, color)
+
+
+def check_circle_icon(color: Optional[str] = None) -> QIcon:
+    return _check_circle_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
+def _search_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.drawEllipse(QRectF(4.0, 4.0, 12.2, 12.2))
+        p.drawLine(QPointF(14.6, 14.6), QPointF(20.0, 20.0))
+
+    return _render(draw, color)
+
+
+def search_icon(color: Optional[str] = None) -> QIcon:
+    return _search_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
+def _refresh_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.drawArc(QRectF(4.2, 4.2, 15.6, 15.6), 35 * 16, 290 * 16)
+        arrow = QPainterPath()
+        arrow.moveTo(16.5, 4.0)
+        arrow.lineTo(19.6, 7.2)
+        arrow.lineTo(15.3, 8.0)
+        p.drawPath(arrow)
+
+    return _render(draw, color)
+
+
+def refresh_icon(color: Optional[str] = None) -> QIcon:
+    return _refresh_cached(_resolve(color, "text_secondary"))
+
+
+@lru_cache(maxsize=None)
+def _stop_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.drawRoundedRect(QRectF(6.0, 6.0, 12.0, 12.0), 2.4, 2.4)
+
+    return _render(draw, color)
+
+
+def stop_icon(color: Optional[str] = None) -> QIcon:
+    return _stop_cached(_resolve(color, "danger"))
+
+
+@lru_cache(maxsize=None)
+def _settings_cached(color: str) -> QIcon:
+    import math
+
+    def draw(p: QPainter) -> None:
+        p.drawEllipse(QRectF(9.0, 9.0, 6.0, 6.0))
+        outer = QPainterPath()
+        teeth = 8
+        r_out = 9.4
+        r_in = 7.3
+        cx, cy = 12.0, 12.0
+        for i in range(teeth * 2):
+            angle = i * math.pi / teeth - math.pi / 2.0
+            r = r_out if i % 2 == 0 else r_in
+            x = cx + r * math.cos(angle)
+            y = cy + r * math.sin(angle)
+            if i == 0:
+                outer.moveTo(x, y)
+            else:
+                outer.lineTo(x, y)
+        outer.closeSubpath()
+        p.drawPath(outer)
+
+    return _render(draw, color, stroke=1.65)
+
+
+def settings_icon(color: Optional[str] = None) -> QIcon:
+    return _settings_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _grid_small_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        for r in range(3):
+            for c in range(3):
+                p.drawRoundedRect(QRectF(4.0 + c * 6.0, 4.0 + r * 6.0, 3.8, 3.8), 0.9, 0.9)
+
+    return _render(draw, color, stroke=1.45)
+
+
+def grid_small_icon(color: Optional[str] = None) -> QIcon:
+    return _grid_small_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
+def _grid_large_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        for r in range(2):
+            for c in range(2):
+                p.drawRoundedRect(QRectF(4.0 + c * 9.0, 4.0 + r * 9.0, 6.8, 6.8), 1.5, 1.5)
+
+    return _render(draw, color, stroke=1.6)
+
+
+def grid_large_icon(color: Optional[str] = None) -> QIcon:
+    return _grid_large_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
+def _sun_cached(color: str) -> QIcon:
+    import math
+
+    def draw(p: QPainter) -> None:
+        p.drawEllipse(QRectF(8.2, 8.2, 7.6, 7.6))
+        for i in range(8):
+            a = i * math.pi / 4.0
+            p.drawLine(
+                QPointF(12.0 + 6.2 * math.cos(a), 12.0 + 6.2 * math.sin(a)),
+                QPointF(12.0 + 8.8 * math.cos(a), 12.0 + 8.8 * math.sin(a)),
+            )
+
+    return _render(draw, color)
+
+
+def sun_icon(color: Optional[str] = None) -> QIcon:
+    return _sun_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _moon_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        path = QPainterPath()
+        path.moveTo(15.2, 4.2)
+        path.cubicTo(9.8, 4.6, 5.5, 9.2, 5.5, 14.5)
+        path.cubicTo(5.5, 18.6, 8.7, 20.6, 12.6, 20.2)
+        path.cubicTo(16.6, 19.8, 19.4, 16.9, 19.8, 13.4)
+        path.cubicTo(16.8, 14.7, 13.4, 13.5, 12.2, 10.6)
+        path.cubicTo(11.2, 8.1, 12.4, 5.4, 15.2, 4.2)
+        path.closeSubpath()
+        p.drawPath(path)
+
+    return _render(draw, color)
+
+
+def moon_icon(color: Optional[str] = None) -> QIcon:
+    return _moon_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _glass_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        drop = QPainterPath()
+        drop.moveTo(12.0, 3.2)
+        drop.cubicTo(12.0, 3.2, 18.5, 10.0, 18.5, 14.3)
+        drop.cubicTo(18.5, 18.0, 15.6, 20.8, 12.0, 20.8)
+        drop.cubicTo(8.4, 20.8, 5.5, 18.0, 5.5, 14.3)
+        drop.cubicTo(5.5, 10.0, 12.0, 3.2, 12.0, 3.2)
+        drop.closeSubpath()
+        p.drawPath(drop)
+        glint = QPainterPath()
+        glint.moveTo(9.2, 14.0)
+        glint.quadTo(9.4, 16.6, 11.4, 17.4)
+        p.drawPath(glint)
+
+    return _render(draw, color)
+
+
+def glass_icon(color: Optional[str] = None) -> QIcon:
+    return _glass_cached(_resolve(color, "accent"))
+
+
+@lru_cache(maxsize=None)
+def _chevron_left_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        path = QPainterPath()
+        path.moveTo(14.8, 5.5)
+        path.lineTo(8.5, 12.0)
+        path.lineTo(14.8, 18.5)
+        p.drawPath(path)
+
+    return _render(draw, color, stroke=1.9)
+
+
+def chevron_left_icon(color: Optional[str] = None) -> QIcon:
+    return _chevron_left_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _chevron_right_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        path = QPainterPath()
+        path.moveTo(9.2, 5.5)
+        path.lineTo(15.5, 12.0)
+        path.lineTo(9.2, 18.5)
+        p.drawPath(path)
+
+    return _render(draw, color, stroke=1.9)
+
+
+def chevron_right_icon(color: Optional[str] = None) -> QIcon:
+    return _chevron_right_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _zoom_in_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.drawLine(QPointF(12.0, 6.0), QPointF(12.0, 18.0))
+        p.drawLine(QPointF(6.0, 12.0), QPointF(18.0, 12.0))
+
+    return _render(draw, color, stroke=1.85)
+
+
+def zoom_in_icon(color: Optional[str] = None) -> QIcon:
+    return _zoom_in_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _zoom_out_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.drawLine(QPointF(6.0, 12.0), QPointF(18.0, 12.0))
+
+    return _render(draw, color, stroke=1.85)
+
+
+def zoom_out_icon(color: Optional[str] = None) -> QIcon:
+    return _zoom_out_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _open_photo_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.drawRoundedRect(QRectF(3.5, 5.0, 17.0, 14.0), 2.2, 2.2)
+        p.drawLine(QPointF(14.0, 9.0), QPointF(17.5, 9.0))
+        p.drawLine(QPointF(17.5, 9.0), QPointF(17.5, 12.5))
+        p.drawLine(QPointF(17.5, 9.0), QPointF(12.5, 14.0))
+
+    return _render(draw, color)
+
+
+def open_photo_icon(color: Optional[str] = None) -> QIcon:
+    return _open_photo_cached(_resolve(color, "accent_text"))
 
 
 @lru_cache(maxsize=None)

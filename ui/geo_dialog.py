@@ -18,6 +18,8 @@ from PyQt6.QtWidgets import (
 from core.geo import is_valid, parse_coordinates
 
 from . import icons
+from .glass import apply_win11_window_chrome
+from .theme import theme_manager
 
 
 class GeoTagDialog(QDialog):
@@ -99,6 +101,11 @@ class GeoTagDialog(QDialog):
         root.addLayout(buttons)
 
         self.lat_edit.setFocus()
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        cfg = theme_manager().config
+        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
 
     # -- results -----------------------------------------------------------
     def coordinates(self) -> Optional[tuple[float, float]]:
