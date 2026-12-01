@@ -357,6 +357,19 @@ def check_circle_icon(color: Optional[str] = None) -> QIcon:
 
 
 @lru_cache(maxsize=None)
+def _clear_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.drawLine(QPointF(8.4, 8.4), QPointF(15.6, 15.6))
+        p.drawLine(QPointF(15.6, 8.4), QPointF(8.4, 15.6))
+
+    return _render(draw, color, stroke=1.7)
+
+
+def clear_icon(color: Optional[str] = None) -> QIcon:
+    return _clear_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
 def _search_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawEllipse(QRectF(4.0, 4.0, 12.2, 12.2))

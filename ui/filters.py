@@ -34,6 +34,7 @@ class FilterPanel(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self._loading = False
+        self._palette = theme_manager().palette
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 10)
@@ -108,6 +109,9 @@ class FilterPanel(QWidget):
         )
 
     def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
+        if palette is self._palette:
+            return
+        self._palette = palette
         self._refresh_icons(palette)
 
     # -- construction helpers ---------------------------------------------

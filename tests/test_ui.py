@@ -157,7 +157,7 @@ def test_photo_info_shows_and_clears_geotag(qapp, populated):
     assert not panel.geo_dms.isHidden()
 
     panel._on_clear_geo()
-    assert panel.geo_coords.text() == "Геометка не задана"
+    assert panel.geo_coords.text() == "Местоположение не задано"
     assert panel.geo_edit_btn.text() == "Указать"
     assert populated.get_photo(photo.id).latitude is None
     panel.close()
@@ -211,3 +211,93 @@ def test_tag_assign_preserves_unchecked_state(qapp, populated):
     assert dialog._checks[tag_a.id].isChecked() is False
     assert dialog._checks[tag_b.id].isChecked() is True
     dialog.close()
+
+
+def test_glass_disabled_equals_zero_stylesheet(qapp):
+    from ui.theme import DARK_PALETTE, LIGHT_PALETTE, ThemeConfig, build_stylesheet
+
+    off = build_stylesheet(ThemeConfig("dark", False, 100), DARK_PALETTE)
+    zero = build_stylesheet(ThemeConfig("dark", True, 0), DARK_PALETTE)
+    assert off == zero
+    assert "Onest" in off
+
+    dark = build_stylesheet(ThemeConfig("dark", True, 60), DARK_PALETTE)
+    light = build_stylesheet(ThemeConfig("light", True, 60), LIGHT_PALETTE)
+    assert DARK_PALETTE.accent in dark
+    assert LIGHT_PALETTE.accent in light
+    assert dark != light
+
+
+def test_theme_manager_roundtrip(qapp):
+    from ui.theme import ThemeConfig, theme_manager
+
+    manager = theme_manager()
+    original = manager.config
+    try:
+        manager.set_config(ThemeConfig("light", True, 40), persist=False)
+        assert manager.palette.is_dark is False
+        assert abs(manager.config.effective_glass - 0.4) < 1e-9
+
+        manager.set_glass_enabled(False, persist=False)
+        assert manager.config.effective_glass == 0.0
+        # A disabled effect wins over the intensity slider.
+        manager.set_glass_intensity(100, persist=False)
+        assert manager.config.effective_glass == 0.0
+
+        manager.set_theme("dark", persist=False)
+        assert manager.palette.is_dark is True
+    finally:
+        manager.set_config(original, persist=False)
+
+
+def test_filter_panel_has_no_state_section(qapp):
+    """The right column only filters date and camera (states live in the tree)."""
+    from ui.filters import FilterPanel
+
+    panel = FilterPanel()
+    values = panel.values()
+    assert set(values) == {"date_from", "date_to", "camera_model"}
+    assert not hasattr(panel, "only_missing")
+    assert not hasattr(panel, "only_untagged")
+    panel.close()
+
+
+def test_settings_dialog_controls(qapp, monkeypatch):
+    from ui.settings_dialog import SettingsDialog
+    from ui.theme import ThemeConfig, ThemeManager, theme_manager
+
+    # Never touch the real user settings from the test-suite.
+    monkeypatch.setattr(
+        ThemeManager, "_save_to_settings", staticmethod(lambda config: None)
+    )
+
+    manager = theme_manager()
+    original = manager.config
+    try:
+        manager.set_config(ThemeConfig("dark", True, 50), persist=False)
+        dialog = SettingsDialog()
+        dialog.show()
+        qapp.processEvents()
+
+        assert dialog.glass_switch.isChecked() is True
+        dialog._on_theme_picked("light")
+        assert manager.config.theme == "light"
+        assert dialog.light_card.isChecked() is True
+
+        # Clicking the active card must not leave both cards unchecked.
+        dialog.light_card.click()
+        assert dialog.light_card.isChecked() is True
+        assert dialog.dark_card.isChecked() is False
+
+        dialog._on_glass_toggled(False)
+        assert manager.config.glass_enabled is False
+        assert dialog.intensity_slider.isEnabled() is False
+
+        # Dragging the slider only previews; the value is applied on idle.
+        dialog.intensity_slider.setValue(80)
+        assert dialog.intensity_value_label.text() == "Отключён"
+        dialog._flush_intensity()
+        assert manager.config.glass_intensity == 80
+        dialog.close()
+    finally:
+        manager.set_config(original, persist=False)

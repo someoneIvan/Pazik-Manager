@@ -17,14 +17,28 @@ from pathlib import Path
 # Ensure the project root is importable when launched as a script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from PyQt6.QtCore import QLibraryInfo, QLocale, QTranslator  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from core import exiftool  # noqa: E402
 from core.catalog import Catalog  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
-from ui.theme import app_icon, load_stylesheet, ui_font  # noqa: E402
+from ui.theme import app_icon, theme_manager, ui_font  # noqa: E402
 
 log = logging.getLogger(__name__)
+
+#: Kept alive for the lifetime of the application (QTranslator is not owned).
+_qt_translator: QTranslator | None = None
+
+
+def _install_translations(app: QApplication) -> None:
+    """Localize standard Qt strings (dialog buttons, calendar, context menus)."""
+    global _qt_translator
+    translator = QTranslator(app)
+    translations = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if translator.load(QLocale(QLocale.Language.Russian), "qtbase", "_", translations):
+        app.installTranslator(translator)
+        _qt_translator = translator
 
 
 def _install_exception_hook() -> None:
@@ -84,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("Pazik")
     app.setStyle("Fusion")
 
+    _install_translations(app)
+
     # Onest (bundled in resources/fonts, or the best available fallback).
     app.setFont(ui_font())
 
@@ -91,9 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     if not icon.isNull():
         app.setWindowIcon(icon)
 
-    qss = load_stylesheet()
-    if qss:
-        app.setStyleSheet(qss)
+    theme_manager().apply_to_app()
 
     if not exiftool.is_available():
         # Informational only — JPEG/PNG/TIFF work without it, and the UI has a

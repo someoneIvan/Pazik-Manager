@@ -70,6 +70,26 @@ class ClickableLabel(QLabel):
         super().mousePressEvent(event)
 
 
+class SectionHeader(QWidget):
+    """Icon + uppercase caption with an optional trailing action."""
+
+    def __init__(self, text: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.icon_label = QLabel()
+        row.addWidget(self.icon_label)
+        self.label = QLabel(text)
+        self.label.setObjectName("SectionTitle")
+        row.addWidget(self.label)
+        row.addStretch(1)
+        self._row = row
+
+    def add_widget(self, widget: QWidget) -> None:
+        self._row.addWidget(widget)
+
+
 class PhotoInfo(QWidget):
     """Right-hand panel showing details of the current photo."""
 
@@ -82,6 +102,7 @@ class PhotoInfo(QWidget):
         self.catalog = catalog
         self._photo: Optional[Photo] = None
         self._source_pixmap: Optional[QPixmap] = None
+        self._palette = theme_manager().palette
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
@@ -91,6 +112,25 @@ class PhotoInfo(QWidget):
         self.title.setObjectName("PhotoTitle")
         self.title.setWordWrap(True)
         root.addWidget(self.title)
+
+        self.empty_state = QWidget()
+        empty_layout = QVBoxLayout(self.empty_state)
+        empty_layout.setContentsMargins(0, 8, 0, 0)
+        empty_layout.setSpacing(10)
+        empty_layout.addStretch(1)
+        self.empty_icon = QLabel()
+        self.empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addWidget(self.empty_icon)
+        self.empty_hint = QLabel(
+            "Выберите фотографию в галерее,\n"
+            "чтобы увидеть свойства, место съёмки и теги"
+        )
+        self.empty_hint.setObjectName("Muted")
+        self.empty_hint.setWordWrap(True)
+        self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_layout.addWidget(self.empty_hint)
+        empty_layout.addStretch(1)
+        root.addWidget(self.empty_state, 1)
 
         self.preview = ClickableLabel()
         self.preview.setObjectName("Preview")
@@ -107,7 +147,9 @@ class PhotoInfo(QWidget):
         root.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignHCenter)
 
         # Action buttons — clean balanced pair
-        actions = QHBoxLayout()
+        self.actions_widget = QWidget()
+        actions = QHBoxLayout(self.actions_widget)
+        actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(8)
         self.open_btn = QPushButton("Открыть")
         self.open_btn.setObjectName("Primary")
@@ -122,12 +164,12 @@ class PhotoInfo(QWidget):
         self.explorer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.explorer_btn.clicked.connect(self._on_explorer_clicked)
         actions.addWidget(self.explorer_btn, 1)
-        root.addLayout(actions)
+        root.addWidget(self.actions_widget)
 
         # Scrollable details
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         details = QWidget()
         details_layout = QVBoxLayout(details)
         details_layout.setContentsMargins(0, 2, 0, 0)
@@ -143,11 +185,11 @@ class PhotoInfo(QWidget):
         geo_layout.setContentsMargins(12, 10, 12, 10)
         geo_layout.setSpacing(6)
 
-        geo_header, self._geo_icon = self._section_header("МЕСТОПОЛОЖЕНИЕ")
+        self.geo_header = SectionHeader("МЕСТОПОЛОЖЕНИЕ")
         self.geo_source = QLabel("")
         self.geo_source.setObjectName("Muted")
-        geo_header.addWidget(self.geo_source)
-        geo_layout.addLayout(geo_header)
+        self.geo_header.add_widget(self.geo_source)
+        geo_layout.addWidget(self.geo_header)
 
         self.geo_coords = QLabel("—")
         self.geo_coords.setObjectName("GeoCoords")
@@ -193,25 +235,25 @@ class PhotoInfo(QWidget):
         details_layout.addWidget(self.geo_card)
 
         # --- properties ---------------------------------------------------
-        props_header, self._props_icon = self._section_header("СВОЙСТВА")
-        details_layout.addLayout(props_header)
+        self.props_header = SectionHeader("СВОЙСТВА")
+        details_layout.addWidget(self.props_header)
         self.meta_form = QFormGrid()
-        meta_card = QFrame()
-        meta_card.setObjectName("InfoCard")
-        meta_layout = QVBoxLayout(meta_card)
+        self.meta_card = QFrame()
+        self.meta_card.setObjectName("InfoCard")
+        meta_layout = QVBoxLayout(self.meta_card)
         meta_layout.setContentsMargins(12, 10, 12, 10)
         meta_layout.setSpacing(0)
         meta_layout.addWidget(self.meta_form)
-        details_layout.addWidget(meta_card)
+        details_layout.addWidget(self.meta_card)
 
         # --- tags ---------------------------------------------------------
-        tags_header, self._tags_icon = self._section_header("ТЕГИ")
+        self.tags_header = SectionHeader("ТЕГИ")
         self.add_tag_btn = QPushButton("+ Тег")
         self.add_tag_btn.setObjectName("CompactGhost")
         self.add_tag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_tag_btn.clicked.connect(self._on_add_tag)
-        tags_header.addWidget(self.add_tag_btn)
-        details_layout.addLayout(tags_header)
+        self.tags_header.add_widget(self.add_tag_btn)
+        details_layout.addWidget(self.tags_header)
 
         self.tags_container = QWidget()
         self.tags_layout = QVBoxLayout(self.tags_container)
@@ -221,22 +263,26 @@ class PhotoInfo(QWidget):
         details_layout.addWidget(self.tags_container)
 
         details_layout.addStretch(1)
-        scroll.setWidget(details)
-        root.addWidget(scroll, 1)
+        self.scroll.setWidget(details)
+        root.addWidget(self.scroll, 1)
 
         self._refresh_icons(theme_manager().palette)
         theme_manager().changed.connect(self._on_theme_changed)
 
         self._set_enabled(False)
+        self._set_details_visible(False)
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
-        self._geo_icon.setPixmap(
+        self.empty_icon.setPixmap(
+            icons.photos_icon(palette.muted).pixmap(QSize(52, 52))
+        )
+        self.geo_header.icon_label.setPixmap(
             icons.pin_icon(palette.accent).pixmap(QSize(14, 14))
         )
-        self._props_icon.setPixmap(
+        self.props_header.icon_label.setPixmap(
             icons.camera_icon(palette.muted).pixmap(QSize(14, 14))
         )
-        self._tags_icon.setPixmap(
+        self.tags_header.icon_label.setPixmap(
             icons.tag_icon(palette.muted).pixmap(QSize(14, 14))
         )
         self.open_btn.setIcon(icons.open_photo_icon(palette.accent_text))
@@ -245,6 +291,9 @@ class PhotoInfo(QWidget):
         self.geo_clear_btn.setIcon(icons.trash_icon(palette.muted))
 
     def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
+        if palette is self._palette:
+            return
+        self._palette = palette
         self._refresh_icons(palette)
 
     # -- public API --------------------------------------------------------
@@ -253,6 +302,7 @@ class PhotoInfo(QWidget):
         if photo is None:
             self._clear()
             return
+        self._set_details_visible(True)
         self._set_enabled(True)
         self.title.setText(photo.file_name)
         self.title.setToolTip(photo.path)
@@ -274,6 +324,13 @@ class PhotoInfo(QWidget):
         self._render_preview()
 
     # -- internals ---------------------------------------------------------
+    def _set_details_visible(self, visible: bool) -> None:
+        """Toggle between the empty-selection hint and the full inspector."""
+        self.preview.setVisible(visible)
+        self.actions_widget.setVisible(visible)
+        self.scroll.setVisible(visible)
+        self.empty_state.setVisible(not visible)
+
     def _clear(self) -> None:
         self.title.setText("Фотография не выбрана")
         self.title.setToolTip("")
@@ -286,6 +343,7 @@ class PhotoInfo(QWidget):
         self._fill_geo(None)
         self._clear_tags()
         self._set_enabled(False)
+        self._set_details_visible(False)
 
     def _set_enabled(self, enabled: bool) -> None:
         for widget in (self.add_tag_btn, self.open_btn, self.explorer_btn):
@@ -322,7 +380,7 @@ class PhotoInfo(QWidget):
         if photo.is_missing:
             self.meta_form.add_row(
                 "",
-                self._value_label("⚠ Файл отсутствует", object_name="ErrorText"),
+                self._value_label("Файл отсутствует", object_name="ErrorText"),
             )
 
     def _fill_preview(self, photo: Photo) -> None:
@@ -446,7 +504,7 @@ class PhotoInfo(QWidget):
         name.setWordWrap(True)
         h.addWidget(name, 1)
 
-        remove = QPushButton("✕")
+        remove = QPushButton("×")
         remove.setObjectName("ChipRemove")
         remove.setFixedSize(22, 22)
         remove.setToolTip("Убрать тег")
@@ -468,7 +526,7 @@ class PhotoInfo(QWidget):
         coords = self._geo_coordinates() if photo is not None else None
         if coords is None:
             self.geo_coords.setText(
-                "Местоположение не задана" if photo is not None else "—"
+                "Местоположение не задано" if photo is not None else "—"
             )
             self.geo_dms.clear()
             self.geo_dms.setVisible(False)
@@ -479,7 +537,7 @@ class PhotoInfo(QWidget):
             self.geo_dms.setText(format_dms(latitude, longitude))
             self.geo_dms.setVisible(True)
             self.geo_source.setText(
-                "ручное" if photo is not None and photo.geo_source == "manual"
+                "вручную" if photo is not None and photo.geo_source == "manual"
                 else "EXIF"
             )
         placeholder = coords is None
@@ -565,23 +623,6 @@ class PhotoInfo(QWidget):
             if widget is not None:
                 widget.setParent(None)
                 widget.deleteLater()
-
-    @staticmethod
-    def _section_label(text: str) -> QLabel:
-        lbl = QLabel(text)
-        lbl.setObjectName("SectionTitle")
-        return lbl
-
-    @classmethod
-    def _section_header(cls, text: str) -> tuple[QHBoxLayout, QLabel]:
-        """Icon + uppercase section title, with a trailing stretch."""
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        icon_label = QLabel()
-        row.addWidget(icon_label)
-        row.addWidget(cls._section_label(text))
-        row.addStretch(1)
-        return row, icon_label
 
     @staticmethod
     def _value_label(value: str, object_name: str = "MetaValue") -> QLabel:

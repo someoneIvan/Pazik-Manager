@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtProperty, QPropertyAnimation, QEasingCurve
+from PyQt6.QtCore import (
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    pyqtProperty,
+    QPropertyAnimation,
+    QEasingCurve,
+)
 from PyQt6.QtGui import (
     QColor,
     QFont,
@@ -134,6 +143,8 @@ class _ThemeCard(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(134)
         self.setMinimumWidth(185)
+        self.setAccessibleName(f"Тема оформления: {title}")
+        self.setToolTip(f"{title} тема — {subtitle.lower()}")
 
     def enterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         self._hovered = True
@@ -280,7 +291,19 @@ class _GlassPreviewBanner(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
-        self.setFixedHeight(66)
+        self.setFixedHeight(88)
+        self._preview: Optional[tuple[bool, int]] = None
+
+    def set_preview(self, enabled: Optional[bool], intensity: int = 0) -> None:
+        """Show a pending (not yet applied) intensity while the slider moves."""
+        self._preview = None if enabled is None else (bool(enabled), int(intensity))
+        self.update()
+
+    def _effective_glass(self) -> float:
+        if self._preview is not None:
+            enabled, intensity = self._preview
+            return max(0.0, min(1.0, intensity / 100.0)) if enabled else 0.0
+        return theme_manager().config.effective_glass
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         painter = QPainter(self)
@@ -288,7 +311,7 @@ class _GlassPreviewBanner(QWidget):
 
         mgr = theme_manager()
         palette = mgr.palette
-        g = mgr.config.effective_glass
+        g = self._effective_glass()
 
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         clip = QPainterPath()
@@ -300,28 +323,48 @@ class _GlassPreviewBanner(QWidget):
         # Background: neutral canvas with colourful photo thumbnails beneath the bar
         painter.fillRect(rect, QColor(palette.canvas_bg))
 
-        # Photo strip visible on the bottom half (simulating gallery scrolling)
+        # Photo strip peeking from under the glass bar (simulates gallery scroll)
         photo_colors = ("#4b749f", "#b67e56", "#4e8a72", "#8e658f", "#5b7d9e")
         n = len(photo_colors)
         gap = 7.0
         tile_w = (rect.width() - gap * (n + 1)) / n
+        tile_top = rect.top() + 8.0
+        tile_h = rect.bottom() - 10.0 - tile_top
         for idx, hex_col in enumerate(photo_colors):
             tx = rect.left() + gap + idx * (tile_w + gap)
-            ty = rect.top() + 26.0
+            tile = QRectF(tx, tile_top, tile_w, tile_h)
+            tile_path = QPainterPath()
+            tile_path.addRoundedRect(tile, 5.0, 5.0)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(hex_col))
-            painter.drawRoundedRect(QRectF(tx, ty, tile_w, 32.0), 5.0, 5.0)
+            painter.drawPath(tile_path)
+            # Tiny specular streak so tiles read as photographs, not swatches
+            streak = QLinearGradient(tile.topLeft(), tile.bottomRight())
+            streak.setColorAt(0.0, QColor(255, 255, 255, 34))
+            streak.setColorAt(0.45, QColor(255, 255, 255, 0))
+            painter.fillPath(tile_path, streak)
 
-        # Top glass bar (spans top 34 px)
-        bar = QRectF(rect.left(), rect.top(), rect.width(), 34.0)
+        # Top glass bar (spans top 36 px)
+        bar = QRectF(rect.left(), rect.top(), rect.width(), 36.0)
         base = QColor(palette.topbar_bg)
         if g > 0.0:
-            # Restrained translucency: even at 100%, bar stays legible (>= 74% opaque)
-            alpha = int(round(255 - (62 if palette.is_dark else 52) * g))
+            # Translucency is deliberately obvious here so the slider reads
+            # clearly; the real window is more restrained (see ui/glass.py).
+            alpha = int(round(255 - (105 if palette.is_dark else 90) * g))
             base.setAlpha(alpha)
         painter.fillRect(bar, base)
 
         if g > 0.0:
+            # Colour bleed from the photo strip below, as if blurred by glass
+            wash = QLinearGradient(bar.left(), 0.0, bar.right(), 0.0)
+            for idx, hex_col in enumerate(photo_colors):
+                wash.setColorAt((idx + 0.5) / n, QColor(hex_col))
+            painter.save()
+            painter.setClipRect(bar)
+            painter.setOpacity(0.26 * g)
+            painter.fillRect(bar, wash)
+            painter.restore()
+
             # Soft vertical glass veil
             veil = QLinearGradient(bar.topLeft(), bar.bottomLeft())
             if palette.is_dark:
@@ -349,10 +392,12 @@ class _GlassPreviewBanner(QWidget):
 
         # Mini pill controls inside the preview bar
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(palette.input_bg))
-        painter.drawRoundedRect(QRectF(bar.left() + 10, bar.top() + 9, 130, 16), 6, 6)
+        input_pill = QColor(palette.input_bg)
+        input_pill.setAlpha(int(round(255 - 60 * g)))
+        painter.setBrush(input_pill)
+        painter.drawRoundedRect(QRectF(bar.left() + 10, bar.top() + 10, 130, 16), 6, 6)
 
-        accent_pill = QRectF(bar.right() - 62, bar.top() + 9, 52, 16)
+        accent_pill = QRectF(bar.right() - 62, bar.top() + 10, 52, 16)
         painter.setBrush(QColor(palette.accent))
         painter.drawRoundedRect(accent_pill, 6, 6)
         if g > 0.0:
@@ -376,10 +421,18 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("Настройки оформления")
         self.setModal(True)
         self.setMinimumWidth(460)
-        self.resize(480, 490)
+        self.resize(480, 516)
 
         self._mgr = theme_manager()
         self._syncing = False
+        self._pending_intensity: Optional[int] = None
+
+        # Restyling the whole application is not free (~70 ms), so dragging the
+        # slider repaints only the preview and applies the real theme on idle.
+        self._apply_timer = QTimer(self)
+        self._apply_timer.setSingleShot(True)
+        self._apply_timer.setInterval(140)
+        self._apply_timer.timeout.connect(self._flush_intensity)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 16)
@@ -470,7 +523,9 @@ class SettingsDialog(QDialog):
         self.intensity_slider.setRange(0, 100)
         self.intensity_slider.setSingleStep(5)
         self.intensity_slider.setPageStep(10)
+        self.intensity_slider.setAccessibleName("Интенсивность эффекта стекла")
         self.intensity_slider.valueChanged.connect(self._on_intensity_changed)
+        self.intensity_slider.sliderReleased.connect(self._flush_intensity)
         glass_l.addWidget(self.intensity_slider)
 
         scale_labels = QHBoxLayout()
@@ -521,9 +576,10 @@ class SettingsDialog(QDialog):
             self._refresh_icons(palette)
         finally:
             self._syncing = False
+        self._pending_intensity = None
+        self.preview_banner.set_preview(None)
         self.dark_card.update()
         self.light_card.update()
-        self.preview_banner.update()
         apply_win11_window_chrome(self, palette.is_dark, config.effective_glass)
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
@@ -550,19 +606,59 @@ class SettingsDialog(QDialog):
         if self._syncing:
             return
         self._mgr.set_theme(theme_name)
+        # Re-assert the radio state even when the theme did not actually change
+        # (clicking the already-selected card must not leave it unchecked).
+        self._sync_from_config(self._mgr.config, self._mgr.palette)
 
     def _on_glass_toggled(self, checked: bool) -> None:
         if self._syncing:
             return
-        self._mgr.set_glass_enabled(checked)
+        pending = self._pending_intensity
+        self._apply_timer.stop()
+        self._pending_intensity = None
+        cfg = self._mgr.config
+        self._mgr.set_config(
+            ThemeConfig(
+                theme=cfg.theme,
+                glass_enabled=checked,
+                glass_intensity=cfg.glass_intensity if pending is None else pending,
+            )
+        )
 
     def _on_intensity_changed(self, value: int) -> None:
         if self._syncing:
             return
-        self._mgr.set_glass_intensity(value)
+        self._pending_intensity = value
+        self._update_intensity_text(
+            ThemeConfig(
+                theme=self._mgr.config.theme,
+                glass_enabled=self.glass_switch.isChecked(),
+                glass_intensity=value,
+            )
+        )
+        self.preview_banner.set_preview(self.glass_switch.isChecked(), value)
+        self._apply_timer.start()
+
+    def _flush_intensity(self) -> None:
+        """Apply the (possibly pending) slider value to the live application."""
+        self._apply_timer.stop()
+        pending = self._pending_intensity
+        self._pending_intensity = None
+        if pending is None:
+            return
+        if pending != self._mgr.config.glass_intensity:
+            self._mgr.set_glass_intensity(pending)
 
     def _on_reset(self) -> None:
+        self._apply_timer.stop()
+        self._pending_intensity = None
         self._mgr.reset_defaults()
+
+    def done(self, result: int) -> None:  # noqa: N802 (Qt naming)
+        # Make sure a value chosen with the slider is persisted even if the
+        # dialog is dismissed while the debounce timer is still pending.
+        self._flush_intensity()
+        super().done(result)
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)

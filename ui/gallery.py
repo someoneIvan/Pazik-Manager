@@ -281,11 +281,8 @@ class _GalleryItemDelegate(QStyledItemDelegate):
             painter.fillPath(thumb_path, QColor(pal.placeholder_bg))
 
         # Crisp 1px inner frame around thumbnail so bright/dark photos never bleed
-        if selected:
-            painter.setPen(QPen(QColor(pal.accent), 1.8))
-        else:
-            frame_a = 26 if pal.is_dark else 28
-            painter.setPen(QPen(QColor(ir, ig, ib, frame_a), 1.0))
+        frame_a = 26 if pal.is_dark else 28
+        painter.setPen(QPen(QColor(ir, ig, ib, frame_a), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(thumb_path)
 
@@ -357,6 +354,7 @@ class Gallery(QListWidget):
         self.setItemDelegate(_GalleryItemDelegate(self))
 
         self._placeholder = _placeholder_icon()
+        self._palette = theme_manager().palette
         self._photo_ids: list[int] = []
         self._icon_cache: dict[str, QIcon] = {}
         self._photo_size_hint = QSize(0, 0)
@@ -371,6 +369,9 @@ class Gallery(QListWidget):
         theme_manager().changed.connect(self._on_theme_changed)
 
     def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
+        if palette is self._palette:
+            return
+        self._palette = palette
         old_placeholder = self._placeholder
         self._placeholder = _placeholder_icon(palette)
         for i in range(self.count()):

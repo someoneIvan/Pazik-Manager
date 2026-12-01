@@ -122,8 +122,9 @@ class Sidebar(GlassSurface):
         super().__init__(role="sidebar", parent=parent)
         self.catalog = catalog
         self.setObjectName("Sidebar")
-        self.setMinimumWidth(196)
-        self.setMaximumWidth(310)
+        self.setMinimumWidth(200)
+        self.setMaximumWidth(320)
+        self._palette = theme_manager().palette
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
@@ -161,7 +162,10 @@ class Sidebar(GlassSurface):
         tree_header = self.tree.header()
         tree_header.setStretchLastSection(False)
         tree_header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        tree_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        # A fixed, narrow counter column keeps names readable in the compact
+        # sidebar instead of letting resize-to-contents eat their width.
+        tree_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.tree.setColumnWidth(1, 34)
         self.tree.setItemDelegate(_SidebarItemDelegate(self.tree))
         self.tree.itemSelectionChanged.connect(self._on_selection)
         self.tree.customContextMenuRequested.connect(self._on_context_menu)
@@ -186,6 +190,11 @@ class Sidebar(GlassSurface):
         self.manage_btn.setIcon(icons.tag_icon(pal.muted))
 
     def _on_palette_changed(self, _config: ThemeConfig, _palette: ThemePalette) -> None:
+        if _palette is self._palette:
+            # Glass intensity changed: colours did not, only repaint.
+            self.tree.viewport().update()
+            return
+        self._palette = _palette
         self._refresh_button_icons()
         self.reload(keep_selection=True)
         self.tree.viewport().update()
@@ -266,7 +275,7 @@ class Sidebar(GlassSurface):
                     )
 
         self.tree.expandAll()
-        self.tree.resizeColumnToContents(1)
+        self.tree.setColumnWidth(1, 34)
         if keep_selection and prev is not None:
             self._restore_selection(prev)
 

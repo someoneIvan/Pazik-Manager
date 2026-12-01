@@ -82,6 +82,7 @@ class MainWindow(QMainWindow):
         self._scan_queue: list[tuple[int, bool]] = []
         self._active_worker: Optional[ScanWorker] = None
         self._closing = False
+        self._palette = theme_manager().palette
 
         # Debounce query refreshes triggered by typing / filter changes.
         self._refresh_timer = QTimer(self)
@@ -124,11 +125,20 @@ class MainWindow(QMainWindow):
 
         self.search = QLineEdit()
         self.search.setObjectName("SearchField")
-        self.search.setPlaceholderText("Поиск по имени, тегу, камере…  (Ctrl+F)")
-        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Поиск по имени, тегу, камере…")
+        self.search.setToolTip("Поиск по всей библиотеке (Ctrl+F)")
+        self.search.setMinimumWidth(160)
         self._search_icon_action = self.search.addAction(
             icons.search_icon(), QLineEdit.ActionPosition.LeadingPosition
         )
+        # A themed trailing action replaces Qt's native clear button, whose
+        # icon is drawn in a fixed dark colour and vanishes on dark inputs.
+        self._clear_action = self.search.addAction(
+            icons.clear_icon(), QLineEdit.ActionPosition.TrailingPosition
+        )
+        self._clear_action.setToolTip("Очистить поиск")
+        self._clear_action.setVisible(False)
+        self._clear_action.triggered.connect(self.search.clear)
         self.search.textChanged.connect(self._on_search_changed)
         top_h.addWidget(self.search, 1)
 
@@ -143,7 +153,7 @@ class MainWindow(QMainWindow):
         self.zoom_slider.setRange(120, 340)
         self.zoom_slider.setSingleStep(10)
         self.zoom_slider.setPageStep(40)
-        self.zoom_slider.setFixedWidth(116)
+        self.zoom_slider.setFixedWidth(104)
         self.zoom_slider.setToolTip("Размер миниатюр")
         try:
             saved_zoom = int(self.settings.value("gallery/icon_size", _ZOOM_DEFAULT))
@@ -160,10 +170,12 @@ class MainWindow(QMainWindow):
 
         top_h.addWidget(self._toolbar_divider())
 
-        self.rescan_btn = QPushButton("Обновить")
-        self.rescan_btn.setObjectName("Ghost")
-        self.rescan_btn.setIconSize(QSize(15, 15))
+        self.rescan_btn = QPushButton()
+        self.rescan_btn.setObjectName("IconButton")
+        self.rescan_btn.setIconSize(QSize(16, 16))
+        self.rescan_btn.setFixedSize(34, 34)
         self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
+        self.rescan_btn.setAccessibleName("Обновить библиотеки")
         self.rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.rescan_btn.clicked.connect(self._on_rescan_clicked)
         top_h.addWidget(self.rescan_btn)
@@ -252,7 +264,7 @@ class MainWindow(QMainWindow):
         main_splitter.setStretchFactor(0, 0)
         main_splitter.setStretchFactor(1, 1)
         main_splitter.setStretchFactor(2, 0)
-        main_splitter.setSizes([222, 828, 310])
+        main_splitter.setSizes([238, 812, 310])
         main_splitter.setChildrenCollapsible(False)
         self.setCentralWidget(main_splitter)
 
@@ -347,6 +359,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_toolbar_icons(self, palette: ThemePalette) -> None:
         self._search_icon_action.setIcon(icons.search_icon(palette.muted))
+        self._clear_action.setIcon(icons.clear_icon(palette.muted))
         self._zoom_small_lbl.setPixmap(
             icons.grid_small_icon(palette.muted).pixmap(QSize(13, 13))
         )
@@ -362,7 +375,10 @@ class MainWindow(QMainWindow):
             self.rescan_btn.setIcon(icons.refresh_icon(palette.text_secondary))
 
     def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
-        self._refresh_toolbar_icons(palette)
+        changed_palette = palette is not self._palette
+        self._palette = palette
+        if changed_palette:
+            self._refresh_toolbar_icons(palette)
         apply_win11_window_chrome(self, config.is_dark, config.effective_glass)
         self.top_bar.invalidate_backdrop()
 
@@ -710,7 +726,8 @@ class MainWindow(QMainWindow):
             return
         self.progress.setVisible(False)
         self.progress.setRange(0, 100)
-        self.rescan_btn.setText("Обновить")
+        self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
+        self.rescan_btn.setAccessibleName("Обновить библиотеки")
         self.rescan_btn.setIcon(
             icons.refresh_icon(theme_manager().palette.text_secondary)
         )
@@ -719,10 +736,14 @@ class MainWindow(QMainWindow):
     def _set_scan_ui(self, scanning: bool) -> None:
         pal = theme_manager().palette
         self.progress.setVisible(scanning)
-        self.rescan_btn.setText("Остановить" if scanning else "Обновить")
-        self.rescan_btn.setIcon(
-            icons.stop_icon(pal.danger) if scanning else icons.refresh_icon(pal.text_secondary)
-        )
+        if scanning:
+            self.rescan_btn.setToolTip("Остановить сканирование")
+            self.rescan_btn.setAccessibleName("Остановить сканирование")
+            self.rescan_btn.setIcon(icons.stop_icon(pal.danger))
+        else:
+            self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
+            self.rescan_btn.setAccessibleName("Обновить библиотеки")
+            self.rescan_btn.setIcon(icons.refresh_icon(pal.text_secondary))
 
     def _on_rescan_clicked(self) -> None:
         if self._is_scanning():
@@ -757,6 +778,7 @@ class MainWindow(QMainWindow):
 
     def _on_search_changed(self, text: str) -> None:
         self._search_text = text
+        self._clear_action.setVisible(bool(text))
         self._schedule_refresh()
 
     def _on_zoom_changed(self, value: int) -> None:

@@ -14,11 +14,10 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import QObject, QSettings, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette
 from PyQt6.QtWidgets import QApplication
 
 _RESOURCE_ROOT = Path(__file__).resolve().parent.parent / "resources"
-_STYLE_PATH = _RESOURCE_ROOT / "styles" / "dark.qss"
 _ICON_PATH = _RESOURCE_ROOT / "icons" / "app.png"
 _UI_ICON_DIR = _RESOURCE_ROOT / "icons" / "ui"
 _FONT_DIR = _RESOURCE_ROOT / "fonts"
@@ -904,6 +903,18 @@ QComboBox QAbstractItemView {{
     outline: none;
 }}
 
+QComboBox QAbstractItemView::item {{
+    min-height: 26px;
+    padding: 2px 8px;
+    border: none;
+    border-radius: 5px;
+}}
+
+QComboBox QAbstractItemView::item:selected {{
+    background-color: {menu_selected};
+    color: {palette.text_strong};
+}}
+
 /* Calendar popup inside QDateEdit */
 QCalendarWidget QWidget {{
     background-color: {palette.menu_bg};
@@ -937,6 +948,29 @@ QCalendarWidget QAbstractItemView:enabled {{
 
 QCalendarWidget QAbstractItemView:disabled {{
     color: {palette.disabled_text};
+}}
+
+QCalendarWidget QTableView {{
+    background-color: {palette.menu_bg};
+    alternate-background-color: {palette.menu_bg};
+    color: {palette.text};
+    outline: none;
+    selection-background-color: {palette.accent};
+    selection-color: {palette.accent_text};
+}}
+
+QCalendarWidget QHeaderView::section {{
+    background-color: {palette.control_bg};
+    color: {palette.muted};
+    border: none;
+    padding: 4px 2px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QCalendarWidget QTableView QTableCornerButton::section {{
+    background-color: {palette.control_bg};
+    border: none;
 }}
 
 /* ---- Check boxes (crisp Fluent/macOS check mark) -------------------- */
@@ -1171,6 +1205,39 @@ QToolTip {{
 """
 
 
+def build_palette(p: ThemePalette) -> QPalette:
+    """Build a matching QPalette so Fusion-drawn details (native controls,
+    clear buttons, focus frames, calendar accents) follow the active theme."""
+    qp = QPalette()
+    qp.setColor(QPalette.ColorRole.Window, QColor(p.window_bg))
+    qp.setColor(QPalette.ColorRole.WindowText, QColor(p.text))
+    qp.setColor(QPalette.ColorRole.Base, QColor(p.input_bg))
+    qp.setColor(QPalette.ColorRole.AlternateBase, QColor(p.card_bg))
+    qp.setColor(QPalette.ColorRole.Text, QColor(p.text))
+    qp.setColor(QPalette.ColorRole.Button, QColor(p.control_bg))
+    qp.setColor(QPalette.ColorRole.ButtonText, QColor(p.text))
+    qp.setColor(QPalette.ColorRole.BrightText, QColor(p.danger))
+    qp.setColor(QPalette.ColorRole.Highlight, QColor(p.accent))
+    qp.setColor(QPalette.ColorRole.HighlightedText, QColor(p.accent_text))
+    qp.setColor(QPalette.ColorRole.ToolTipBase, QColor(p.menu_bg))
+    qp.setColor(QPalette.ColorRole.ToolTipText, QColor(p.text))
+    qp.setColor(QPalette.ColorRole.PlaceholderText, QColor(p.muted))
+    qp.setColor(QPalette.ColorRole.Link, QColor(p.accent))
+    qp.setColor(QPalette.ColorRole.Light, QColor(p.control_hover))
+    qp.setColor(QPalette.ColorRole.Midlight, QColor(p.control_bg))
+    qp.setColor(QPalette.ColorRole.Dark, QColor(p.control_pressed))
+    qp.setColor(QPalette.ColorRole.Mid, QColor(p.placeholder_bg))
+    qp.setColor(QPalette.ColorRole.Shadow, QColor(p.window_bg))
+    for role in (
+        QPalette.ColorRole.WindowText,
+        QPalette.ColorRole.Text,
+        QPalette.ColorRole.ButtonText,
+        QPalette.ColorRole.PlaceholderText,
+    ):
+        qp.setColor(QPalette.ColorGroup.Disabled, role, QColor(p.disabled_text))
+    return qp
+
+
 class ThemeManager(QObject):
     """Central runtime theme & Liquid Glass state with QSettings persistence."""
 
@@ -1267,6 +1334,7 @@ class ThemeManager(QObject):
     def apply_to_app(self) -> None:
         app = QApplication.instance()
         if app is not None:
+            app.setPalette(build_palette(self._palette))
             app.setStyleSheet(self.stylesheet())
 
 

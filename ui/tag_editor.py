@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 from core.catalog import Catalog
 from core.models import Photo
 
+from . import icons
 from .glass import apply_win11_window_chrome
 from .theme import theme_manager
 
@@ -49,11 +50,23 @@ class TagAssignDialog(QDialog):
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
 
-        root.addWidget(QLabel(f"Теги для «{photo.file_name}»"))
+        title = QLabel(f"Теги для «{photo.file_name}»")
+        title.setObjectName("DialogTitle")
+        title.setWordWrap(True)
+        root.addWidget(title)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Фильтр тегов…")
-        self.search.setClearButtonEnabled(True)
+        self.search.setClearButtonEnabled(False)
+        self._clear_action = self.search.addAction(
+            icons.clear_icon(), QLineEdit.ActionPosition.TrailingPosition
+        )
+        self._clear_action.setToolTip("Очистить фильтр")
+        self._clear_action.setVisible(False)
+        self._clear_action.triggered.connect(self.search.clear)
+        self.search.textChanged.connect(
+            lambda text: self._clear_action.setVisible(bool(text))
+        )
         self.search.textChanged.connect(self._apply_filter)
         root.addWidget(self.search)
 
@@ -184,6 +197,10 @@ class TagManagerDialog(QDialog):
         root.setContentsMargins(16, 16, 16, 16)
         root.setSpacing(10)
 
+        title = QLabel("Теги и категории")
+        title.setObjectName("DialogTitle")
+        root.addWidget(title)
+
         hint = QLabel(
             "Категории группируют теги. Двойной клик — переименовать."
         )
@@ -192,7 +209,7 @@ class TagManagerDialog(QDialog):
         root.addWidget(hint)
 
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Категории и теги", "Фото"])
+        self.tree.setHeaderLabels(["Категория / тег", "Фото"])
         self.tree.setColumnWidth(0, 360)
         self.tree.itemDoubleClicked.connect(lambda *_: self._rename())
         root.addWidget(self.tree, 1)
@@ -214,6 +231,7 @@ class TagManagerDialog(QDialog):
 
         close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close.rejected.connect(self.reject)
+        close.button(QDialogButtonBox.StandardButton.Close).setText("Закрыть")
         root.addWidget(close)
 
         self.btn_add_cat.clicked.connect(self._add_category)

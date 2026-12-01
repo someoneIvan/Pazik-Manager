@@ -48,13 +48,21 @@ def apply_win11_window_chrome(
     if sys.platform != "win32" or _is_offscreen():
         return
     try:
-        hwnd = int(window.winId())
-        if not hwnd:
+        hwnd_value = int(window.winId())
+        if not hwnd_value:
             return
         import ctypes
-        from ctypes import byref, c_int, sizeof
+        from ctypes import byref, c_int, sizeof, wintypes
 
         dwmapi = ctypes.windll.dwmapi
+        dwmapi.DwmSetWindowAttribute.argtypes = [
+            wintypes.HWND,
+            wintypes.DWORD,
+            wintypes.LPCVOID,
+            wintypes.DWORD,
+        ]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+        hwnd = wintypes.HWND(hwnd_value)
 
         dark_val = c_int(1 if is_dark else 0)
         res = dwmapi.DwmSetWindowAttribute(
@@ -128,7 +136,7 @@ class GlassSurface(QWidget):
 
         self._backdrop_timer = QTimer(self)
         self._backdrop_timer.setSingleShot(True)
-        self._backdrop_timer.setInterval(36)
+        self._backdrop_timer.setInterval(50)
         self._backdrop_timer.timeout.connect(self._refresh_backdrop)
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
@@ -147,7 +155,7 @@ class GlassSurface(QWidget):
         self._backdrop_source = source
         self.invalidate_backdrop()
 
-    def invalidate_backdrop(self) -> None:
+    def invalidate_backdrop(self, *_args) -> None:
         """Schedule a lightweight refresh of the blurred optical backdrop."""
         if self._backdrop_source is None or _is_offscreen():
             return
@@ -155,8 +163,9 @@ class GlassSurface(QWidget):
             self._backdrop_cache = None
             return
         self._backdrop_dirty = True
-        if not self._backdrop_timer.isActive():
-            self._backdrop_timer.start()
+        # Restart the single-shot timer: while the user scrolls, the backdrop
+        # is only recomputed once the scrolling pauses.
+        self._backdrop_timer.start()
 
     def _refresh_backdrop(self) -> None:
         if not self._backdrop_dirty:
@@ -175,7 +184,7 @@ class GlassSurface(QWidget):
             self._backdrop_cache = None
             self.update()
             return
-        sample_h = min(src.height(), max(40, self.height()))
+        sample_h = min(src.height(), max(90, self.height() * 2))
         sample_rect = QRect(0, 0, src.width(), sample_h)
         try:
             grabbed = src.grab(sample_rect)
@@ -225,7 +234,7 @@ class GlassSurface(QWidget):
                 and not self._backdrop_cache.isNull()
             ):
                 painter.save()
-                bleed_opacity = (0.20 if palette.is_dark else 0.14) * g
+                bleed_opacity = (0.13 if palette.is_dark else 0.10) * g
                 painter.setOpacity(bleed_opacity)
                 painter.drawPixmap(rect, self._backdrop_cache)
                 painter.restore()
