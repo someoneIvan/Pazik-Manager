@@ -219,7 +219,7 @@ def test_glass_disabled_equals_zero_stylesheet(qapp):
     off = build_stylesheet(ThemeConfig("dark", False, 100), DARK_PALETTE)
     zero = build_stylesheet(ThemeConfig("dark", True, 0), DARK_PALETTE)
     assert off == zero
-    assert "Onest" in off
+    assert "IBM Plex Sans" in off
 
     dark = build_stylesheet(ThemeConfig("dark", True, 60), DARK_PALETTE)
     light = build_stylesheet(ThemeConfig("light", True, 60), LIGHT_PALETTE)
@@ -301,3 +301,9 @@ def test_settings_dialog_controls(qapp, monkeypatch):
         dialog.close()
     finally:
         manager.set_config(original, persist=False)
+def test_about_contains_yandex_terms_link():
+    from ui.main_window import about_html
+
+    html = about_html()
+    assert 'href="https://yandex.ru/legal/maps_termsofuse"' in html
+    assert "Условия использования сервиса Яндекс.Карты" in html

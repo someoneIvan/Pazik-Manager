@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QRectF, QSize, Qt, QUrl, pyqtSignal
+from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import (
-    QDesktopServices,
     QImage,
     QImageReader,
     QPainter,
@@ -28,11 +28,12 @@ from PyQt6.QtWidgets import (
 
 from core import paths, thumbnail
 from core.catalog import Catalog
-from core.geo import format_decimal, format_dms, is_valid, osm_url
+from core.geo import format_decimal, format_dms, is_valid
 from core.models import RASTER_EXTENSIONS, Photo, Tag
 
 from . import icons
 from .geo_dialog import GeoTagDialog
+from .map_widget import MapWidget, load_last_view, save_last_view
 from .tag_editor import TagAssignDialog
 from .theme import ThemeConfig, ThemePalette, theme_manager
 
@@ -96,6 +97,8 @@ class PhotoInfo(QWidget):
     tags_changed = pyqtSignal()
     open_requested = pyqtSignal(int)
     explorer_requested = pyqtSignal(int)
+    #: Coordinates of the current photo changed (map editor or dialog).
+    geo_changed = pyqtSignal(int)
 
     def __init__(self, catalog: Catalog, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -103,6 +106,8 @@ class PhotoInfo(QWidget):
         self._photo: Optional[Photo] = None
         self._source_pixmap: Optional[QPixmap] = None
         self._palette = theme_manager().palette
+        self._picking = False
+        self._geo_photo_id: Optional[int] = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 12, 14, 12)
@@ -110,7 +115,11 @@ class PhotoInfo(QWidget):
 
         self.title = QLabel("Фотография не выбрана")
         self.title.setObjectName("PhotoTitle")
-        self.title.setWordWrap(True)
+        self.title.setWordWrap(False)
+        self.title.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self._title_text = "Фотография не выбрана"
         root.addWidget(self.title)
 
         self.empty_state = QWidget()
@@ -188,8 +197,32 @@ class PhotoInfo(QWidget):
         self.geo_header = SectionHeader("МЕСТОПОЛОЖЕНИЕ")
         self.geo_source = QLabel("")
         self.geo_source.setObjectName("Muted")
-        self.geo_header.add_widget(self.geo_source)
+        self.geo_clear_btn = QPushButton()
+        self.geo_clear_btn.setObjectName("IconButton")
+        self.geo_clear_btn.setIconSize(QSize(12, 12))
+        self.geo_clear_btn.setFixedSize(22, 22)
+        self.geo_clear_btn.setToolTip("Удалить геометку")
+        self.geo_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.geo_clear_btn.clicked.connect(self._on_clear_geo)
+        self.geo_header.add_widget(self.geo_clear_btn)
+        self.geo_expand_btn = QPushButton()
+        self.geo_expand_btn.setObjectName("IconButton")
+        self.geo_expand_btn.setFixedSize(22, 22)
+        self.geo_expand_btn.setIconSize(QSize(12, 12))
+        self.geo_expand_btn.setToolTip("Открыть редактор координат")
+        self.geo_expand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.geo_expand_btn.clicked.connect(self._on_expand_geo)
+        self.geo_header.add_widget(self.geo_expand_btn)
         geo_layout.addWidget(self.geo_header)
+
+        self.geo_map = MapWidget(self)
+        self.geo_map.setFixedHeight(170)
+        self.geo_map.picked.connect(self._on_map_picked)
+        self.geo_map.pick_cancelled.connect(self._on_cancel_geo)
+        self.geo_map.clicked.connect(self._on_map_clicked)
+        self.geo_map.view_changed.connect(self._on_map_moved)
+        self.geo_map.set_hint("Нажмите на карту,\nчтобы указать место")
+        geo_layout.addWidget(self.geo_map)
 
         self.geo_coords = QLabel("—")
         self.geo_coords.setObjectName("GeoCoords")
@@ -197,7 +230,15 @@ class PhotoInfo(QWidget):
         self.geo_coords.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        geo_layout.addWidget(self.geo_coords)
+        coords_row = QHBoxLayout()
+        coords_row.setContentsMargins(0, 0, 0, 0)
+        coords_row.setSpacing(6)
+        coords_row.addWidget(self.geo_coords, 1)
+        self.geo_source.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        coords_row.addWidget(self.geo_source, 0)
+        geo_layout.addLayout(coords_row)
 
         self.geo_dms = QLabel("")
         self.geo_dms.setObjectName("GeoDms")
@@ -210,28 +251,32 @@ class PhotoInfo(QWidget):
 
         geo_actions = QHBoxLayout()
         geo_actions.setSpacing(6)
-        self.geo_map_btn = QPushButton("На карте")
-        self.geo_map_btn.setObjectName("Ghost")
-        self.geo_map_btn.setIconSize(QSize(14, 14))
-        self.geo_map_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.geo_map_btn.setToolTip("Открыть точку в OpenStreetMap")
-        self.geo_map_btn.clicked.connect(self._on_open_map)
-        geo_actions.addWidget(self.geo_map_btn)
         geo_actions.addStretch(1)
         self.geo_edit_btn = QPushButton("Указать")
         self.geo_edit_btn.setObjectName("Primary")
         self.geo_edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.geo_edit_btn.clicked.connect(self._on_edit_geo)
         geo_actions.addWidget(self.geo_edit_btn)
-        self.geo_clear_btn = QPushButton()
-        self.geo_clear_btn.setObjectName("ChipRemove")
-        self.geo_clear_btn.setIconSize(QSize(14, 14))
-        self.geo_clear_btn.setFixedSize(26, 26)
-        self.geo_clear_btn.setToolTip("Удалить геометку")
-        self.geo_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.geo_clear_btn.clicked.connect(self._on_clear_geo)
-        geo_actions.addWidget(self.geo_clear_btn)
         geo_layout.addLayout(geo_actions)
+
+        # Shown instead of the action row while the user moves the pin.
+        self.geo_save_row = QWidget()
+        save_row = QHBoxLayout(self.geo_save_row)
+        save_row.setContentsMargins(0, 0, 0, 0)
+        save_row.setSpacing(6)
+        self.geo_cancel_btn = QPushButton("Отмена")
+        self.geo_cancel_btn.setObjectName("Ghost")
+        self.geo_cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.geo_cancel_btn.clicked.connect(self._on_cancel_geo)
+        save_row.addWidget(self.geo_cancel_btn, 1)
+        self.geo_save_btn = QPushButton("Сохранить")
+        self.geo_save_btn.setObjectName("Primary")
+        self.geo_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.geo_save_btn.clicked.connect(self._on_save_geo)
+        save_row.addWidget(self.geo_save_btn, 1)
+        self.geo_save_row.setVisible(False)
+        geo_layout.addWidget(self.geo_save_row)
+
         details_layout.addWidget(self.geo_card)
 
         # --- properties ---------------------------------------------------
@@ -287,8 +332,8 @@ class PhotoInfo(QWidget):
         )
         self.open_btn.setIcon(icons.open_photo_icon(palette.accent_text))
         self.explorer_btn.setIcon(icons.folder_icon(palette.text_secondary))
-        self.geo_map_btn.setIcon(icons.pin_icon(palette.accent))
         self.geo_clear_btn.setIcon(icons.trash_icon(palette.muted))
+        self.geo_expand_btn.setIcon(icons.expand_icon(palette.muted))
 
     def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
         if palette is self._palette:
@@ -298,17 +343,22 @@ class PhotoInfo(QWidget):
 
     # -- public API --------------------------------------------------------
     def set_photo(self, photo: Optional[Photo]) -> None:
+        if self._picking and (photo is None or photo.id != self._geo_photo_id):
+            self._exit_pick()
+        changed = photo is not None and photo.id != self._geo_photo_id
         self._photo = photo
         if photo is None:
             self._clear()
             return
+        self._geo_photo_id = photo.id
         self._set_details_visible(True)
         self._set_enabled(True)
-        self.title.setText(photo.file_name)
+        self._title_text = photo.file_name
+        self._update_title()
         self.title.setToolTip(photo.path)
         self._fill_metadata(photo)
         self._fill_preview(photo)
-        self._fill_geo(photo)
+        self._fill_geo(photo, recenter=changed)
         self._fill_tags(photo.tags)
 
     def refresh_tags(self, photo: Optional[Photo] = None) -> None:
@@ -322,8 +372,18 @@ class PhotoInfo(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().resizeEvent(event)
         self._render_preview()
+        self._update_title()
 
     # -- internals ---------------------------------------------------------
+    def _update_title(self) -> None:
+        """Elide long filenames instead of letting them widen the panel."""
+        width = max(40, self.title.width())
+        self.title.setText(
+            self.title.fontMetrics().elidedText(
+                self._title_text, Qt.TextElideMode.ElideMiddle, width
+            )
+        )
+
     def _set_details_visible(self, visible: bool) -> None:
         """Toggle between the empty-selection hint and the full inspector."""
         self.preview.setVisible(visible)
@@ -332,8 +392,11 @@ class PhotoInfo(QWidget):
         self.empty_state.setVisible(not visible)
 
     def _clear(self) -> None:
+        self._exit_pick()
+        self._geo_photo_id = None
         self.title.setText("Фотография не выбрана")
         self.title.setToolTip("")
+        self._title_text = "Фотография не выбрана"
         self._source_pixmap = None
         self.preview.setMinimumSize(140, _PREVIEW_MIN_HEIGHT)
         self.preview.setMaximumSize(16777215, _PREVIEW_MAX_HEIGHT)
@@ -522,7 +585,7 @@ class PhotoInfo(QWidget):
             return None
         return float(photo.latitude), float(photo.longitude)
 
-    def _fill_geo(self, photo: Optional[Photo]) -> None:
+    def _fill_geo(self, photo: Optional[Photo], recenter: bool = False) -> None:
         coords = self._geo_coordinates() if photo is not None else None
         if coords is None:
             self.geo_coords.setText(
@@ -531,6 +594,14 @@ class PhotoInfo(QWidget):
             self.geo_dms.clear()
             self.geo_dms.setVisible(False)
             self.geo_source.clear()
+            self.geo_map.set_marker(None)
+            if photo is not None:
+                self.geo_map.set_hint("Нажмите на карту,\nчтобы указать место")
+                if recenter:
+                    latitude, longitude, zoom = load_last_view()
+                    self.geo_map.set_center(latitude, longitude, zoom)
+            else:
+                self.geo_map.set_hint("")
         else:
             latitude, longitude = coords
             self.geo_coords.setText(format_decimal(latitude, longitude))
@@ -540,6 +611,11 @@ class PhotoInfo(QWidget):
                 "вручную" if photo is not None and photo.geo_source == "manual"
                 else "EXIF"
             )
+            self.geo_map.set_hint("")
+            self.geo_map.set_marker(latitude, longitude)
+            if recenter:
+                self.geo_map.set_center(latitude, longitude, 15)
+                save_last_view(latitude, longitude, 15)
         placeholder = coords is None
         self.geo_coords.setProperty("placeholder", placeholder)
         self.geo_coords.style().unpolish(self.geo_coords)
@@ -549,15 +625,106 @@ class PhotoInfo(QWidget):
     def _update_geo_actions(self) -> None:
         has_photo = self._photo is not None
         has_geo = self._geo_coordinates() is not None
-        self.geo_edit_btn.setEnabled(has_photo)
+        picking = self._picking
+        self.geo_edit_btn.setEnabled(has_photo and not picking)
         self.geo_edit_btn.setText("Изменить" if has_geo else "Указать")
-        self.geo_map_btn.setVisible(has_geo)
-        self.geo_clear_btn.setVisible(has_geo)
+        self.geo_clear_btn.setVisible(has_geo and not picking)
+        self.geo_expand_btn.setEnabled(has_photo)
+        self.geo_save_row.setVisible(picking)
 
     def _on_edit_geo(self) -> None:
-        if self._photo is None:
+        """Enter pin-drag mode on the mini-map."""
+        if self._photo is None or self._picking:
             return
         coords = self._geo_coordinates()
+        self._begin_pick(*(coords if coords else (None, None)))
+
+    def _begin_pick(
+        self,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+    ) -> None:
+        if self._photo is None:
+            return
+        self._picking = True
+        self.geo_map.set_marker(None)
+        self.geo_map.begin_pick(latitude, longitude)
+        self.geo_save_btn.setEnabled(self.geo_map.draft() is not None)
+        self._show_pick_labels()
+        self._update_geo_actions()
+        self.geo_map.setFocus()
+
+    def _exit_pick(self) -> None:
+        self._picking = False
+        if hasattr(self, "geo_map"):
+            self.geo_map.end_pick()
+            self._update_geo_actions()
+
+    def _show_pick_labels(self) -> None:
+        draft = self.geo_map.draft()
+        if draft is None:
+            return
+        latitude, longitude = draft
+        self.geo_coords.setText(format_decimal(latitude, longitude))
+        self.geo_dms.setText(format_dms(latitude, longitude))
+        self.geo_dms.setVisible(True)
+        self.geo_source.setText("новая точка")
+        self.geo_coords.setProperty("placeholder", False)
+        self.geo_coords.style().unpolish(self.geo_coords)
+        self.geo_coords.style().polish(self.geo_coords)
+        self.geo_save_btn.setEnabled(True)
+
+    def _on_map_picked(self, latitude: float, longitude: float) -> None:
+        if self._photo is None:
+            return
+        if not self._picking:
+            self._begin_pick(latitude, longitude)
+        self.geo_map.set_draft(latitude, longitude)
+        self._show_pick_labels()
+
+    def _on_map_clicked(self, latitude: float, longitude: float) -> None:
+        # A photo without a location: the first click on the map starts editing.
+        if self._photo is None or self._picking:
+            return
+        if self._geo_coordinates() is None:
+            self._begin_pick(latitude, longitude)
+
+    def _on_map_moved(self, latitude: float, longitude: float, zoom: int) -> None:
+        save_last_view(latitude, longitude, zoom)
+
+    def _on_save_geo(self) -> None:
+        if self._photo is None:
+            return
+        draft = self.geo_map.draft()
+        if draft is None or not is_valid(*draft):
+            return
+        self._apply_location(*draft)
+
+    def _on_cancel_geo(self) -> None:
+        if not self._picking:
+            return
+        self._exit_pick()
+        if self._photo is not None:
+            self._fill_geo(self._photo, recenter=True)
+
+    def _apply_location(self, latitude: float, longitude: float) -> None:
+        """Persist a new location and refresh the card from the catalogue."""
+        if self._photo is None:
+            return
+        self.catalog.set_photo_location(self._photo.id, latitude, longitude)
+        self._photo.latitude = latitude
+        self._photo.longitude = longitude
+        self._photo.geo_source = "manual"
+        save_last_view(latitude, longitude, self.geo_map.zoom())
+        self._exit_pick()
+        self._fill_geo(self._photo, recenter=True)
+        self.geo_changed.emit(self._photo.id)
+
+    def _on_expand_geo(self) -> None:
+        """Open the larger coordinate editor."""
+        if self._photo is None:
+            return
+        coords = self.geo_map.draft() if self._picking else self._geo_coordinates()
         dialog = GeoTagDialog(
             coords[0] if coords else None,
             coords[1] if coords else None,
@@ -568,27 +735,18 @@ class PhotoInfo(QWidget):
         result = dialog.coordinates()
         if result is None:
             return
-        latitude, longitude = result
-        self.catalog.set_photo_location(self._photo.id, latitude, longitude)
-        self._photo.latitude = latitude
-        self._photo.longitude = longitude
-        self._photo.geo_source = "manual"
-        self._fill_geo(self._photo)
+        self._apply_location(*result)
 
     def _on_clear_geo(self) -> None:
         if self._photo is None:
             return
+        self._exit_pick()
         self.catalog.clear_photo_location(self._photo.id)
         self._photo.latitude = None
         self._photo.longitude = None
         self._photo.geo_source = "manual"
-        self._fill_geo(self._photo)
-
-    def _on_open_map(self) -> None:
-        coords = self._geo_coordinates()
-        if coords is None:
-            return
-        QDesktopServices.openUrl(QUrl(osm_url(*coords)))
+        self._fill_geo(self._photo, recenter=True)
+        self.geo_changed.emit(self._photo.id)
 
     # -- actions -----------------------------------------------------------
     def _on_add_tag(self) -> None:
@@ -641,7 +799,16 @@ class PhotoInfo(QWidget):
     @staticmethod
     def _breakable_path(path: str) -> str:
         """Allow long paths to wrap inside the panel (zero-width break points)."""
-        return path.replace("\\", "\\\u200b").replace("/", "/\u200b")
+        chunks: list[str] = []
+        for part in re.split(r"([\\/])", path):
+            if part in ("\\", "/"):
+                chunks.append(part + "\u200b")
+                continue
+            while len(part) > 14:
+                chunks.append(part[:14] + "\u200b")
+                part = part[14:]
+            chunks.append(part)
+        return "".join(chunks)
 
     def _display_path(self, photo: Photo) -> str:
         """Path relative to its library root when possible."""

@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QSlider,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
     QVBoxLayout,
     QWidget,
@@ -42,11 +43,13 @@ from PyQt6.QtWidgets import (
 from core import thumbnail
 from core.catalog import Catalog, PhotoQuery
 from core.models import Photo
+from core.tile_providers import YANDEX_API_TERMS_URL, YANDEX_TERMS_URL
 
 from . import icons
 from .filters import FilterPanel
 from .gallery import ACTION_COPY_PATH, ACTION_EXPLORER, ACTION_OPEN, Gallery
 from .glass import GlassSurface, apply_win11_window_chrome
+from .map_view import MapView
 from .photo_info import PhotoInfo
 from .settings_dialog import SettingsDialog
 from .sidebar import Sidebar
@@ -58,6 +61,18 @@ from .workers import ScanWorker
 log = logging.getLogger(__name__)
 
 _ZOOM_DEFAULT = 200
+
+
+def about_html() -> str:
+    """About-box text, including the Yandex Maps terms link required by p. 4.1.3.2."""
+    return (
+        "<b>Pazik Manager</b><br>"
+        "Каталогизация и поиск фотографий для транспортных фотографов.<br><br>"
+        "Карты: © Яндекс (Tiles API) / © OpenStreetMap contributors.<br>"
+        f'<a href="{YANDEX_TERMS_URL}">'
+        "Условия использования сервиса Яндекс.Карты</a><br>"
+        "Версия 0.1.0 · MVP"
+    )
 
 
 class MainWindow(QMainWindow):
@@ -224,6 +239,14 @@ class MainWindow(QMainWindow):
         self.empty_label.setWordWrap(True)
         self.empty_label.setVisible(False)
 
+        # Map of every photo matching the current query (its own sidebar section).
+        self.map_view = MapView()
+        self.map_view.photo_selected.connect(self._on_map_photo_selected)
+        self.map_view.photo_activated.connect(self._open_viewer)
+        self.map_view.open_requested.connect(self._open_viewer)
+        self.map_view.explorer_requested.connect(self._show_in_explorer_by_id)
+        self.map_view.map.view_changed.connect(self._on_map_view_moved)
+
         # --- right column: filters over photo info ------------------------
         self.filters = FilterPanel()
         self.filters.changed.connect(self._schedule_refresh)
@@ -231,6 +254,7 @@ class MainWindow(QMainWindow):
         self.photo_info.tags_changed.connect(self._on_tags_changed)
         self.photo_info.open_requested.connect(self._open_viewer)
         self.photo_info.explorer_requested.connect(self._show_in_explorer_by_id)
+        self.photo_info.geo_changed.connect(self._on_geo_changed)
 
         right = GlassSurface(role="right_panel")
         right.setObjectName("RightPanel")
@@ -254,8 +278,18 @@ class MainWindow(QMainWindow):
         center_l.setContentsMargins(0, 0, 0, 0)
         center_l.setSpacing(0)
         center_l.addWidget(self.top_bar)
-        center_l.addWidget(self.gallery, 1)
-        center_l.addWidget(self.empty_label, 1)
+
+        gallery_page = QWidget()
+        gallery_layout = QVBoxLayout(gallery_page)
+        gallery_layout.setContentsMargins(0, 0, 0, 0)
+        gallery_layout.setSpacing(0)
+        gallery_layout.addWidget(self.gallery, 1)
+        gallery_layout.addWidget(self.empty_label, 1)
+
+        self.center_stack = QStackedWidget()
+        self.center_stack.addWidget(gallery_page)
+        self.center_stack.addWidget(self.map_view)
+        center_l.addWidget(self.center_stack, 1)
 
         main_splitter = QSplitter(Qt.Orientation.Horizontal)
         main_splitter.addWidget(self.sidebar)
@@ -264,7 +298,7 @@ class MainWindow(QMainWindow):
         main_splitter.setStretchFactor(0, 0)
         main_splitter.setStretchFactor(1, 1)
         main_splitter.setStretchFactor(2, 0)
-        main_splitter.setSizes([238, 812, 310])
+        main_splitter.setSizes([258, 792, 310])
         main_splitter.setChildrenCollapsible(False)
         self.setCentralWidget(main_splitter)
 
@@ -320,6 +354,10 @@ class MainWindow(QMainWindow):
         )
         view_menu.addSeparator()
         view_menu.addAction(
+            self._action("Карта фотографий", self._show_map_section, QKeySequence("Ctrl+M"))
+        )
+        view_menu.addSeparator()
+        view_menu.addAction(
             self._action("Переключить тёмную/светлую тему", self.toggle_theme)
         )
         view_menu.addAction(
@@ -336,6 +374,18 @@ class MainWindow(QMainWindow):
 
         help_menu = self.menuBar().addMenu("&Справка")
         help_menu.addAction(self._action("ExifTool…", self._show_exiftool_info))
+        help_menu.addAction(
+            self._action(
+                "Условия использования сервиса Яндекс.Карты",
+                self._open_yandex_terms,
+            )
+        )
+        help_menu.addAction(
+            self._action(
+                "Условия использования API Яндекс Карт",
+                self._open_yandex_api_terms,
+            )
+        )
         help_menu.addAction(self._action("О программе", self._about))
 
     def _action(self, text: str, slot, shortcut=None) -> QAction:
@@ -544,13 +594,13 @@ class MainWindow(QMainWindow):
         self._refresh_gallery()
 
     def _about(self) -> None:
-        QMessageBox.about(
-            self,
-            "О Pazik Manager",
-            "<b>Pazik Manager</b><br>"
-            "Каталогизация и поиск фотографий для транспортных фотографов.<br><br>"
-            "Версия 0.1.0 · MVP",
-        )
+        QMessageBox.about(self, "О Pazik Manager", about_html())
+
+    def _open_yandex_terms(self) -> None:
+        QDesktopServices.openUrl(QUrl(YANDEX_TERMS_URL))
+
+    def _open_yandex_api_terms(self) -> None:
+        QDesktopServices.openUrl(QUrl(YANDEX_API_TERMS_URL))
 
     def _show_exiftool_info(self) -> None:
         from core import exiftool
@@ -788,6 +838,18 @@ class MainWindow(QMainWindow):
     def _on_photo_selected(self, photo_id: int) -> None:
         photo = self.catalog.get_photo(photo_id)
         self.photo_info.set_photo(photo)
+        self.map_view.set_selected(photo_id)
+
+    def _on_map_photo_selected(self, photo_id: int) -> None:
+        """A marker was clicked on the map: mirror the selection in the gallery."""
+        self.gallery.select_photo_id(photo_id)
+        if self.gallery.selected_photo_id() != photo_id:
+            self._on_photo_selected(photo_id)
+
+    def _on_geo_changed(self, _photo_id: int) -> None:
+        # The all-photos map must pick up a point that was just set or cleared.
+        if self._section == "map":
+            self._schedule_refresh()
 
     def _on_tags_changed(self) -> None:
         self.sidebar.reload(keep_selection=True)
@@ -825,15 +887,41 @@ class MainWindow(QMainWindow):
         self._photos_by_id = {photo.id: photo for photo in photos}
 
         keep_id = self.gallery.selected_photo_id()
+        if keep_id is None and self._section == "map":
+            keep_id = self.map_view.selected_id()
         self.gallery.set_photos(photos, keep_id=keep_id)
+        self.map_view.set_photos(photos)
 
         if self.gallery.selected_photo_id() is None:
             self.photo_info.set_photo(None)
+            self.map_view.set_selected(None)
         else:
             self._on_photo_selected(self.gallery.selected_photo_id())
 
         self._update_empty_state()
         self._update_count(len(photos))
+        self._set_center_page("map" if self._section == "map" else "gallery")
+        self.top_bar.invalidate_backdrop()
+
+    def _set_center_page(self, page: str) -> None:
+        """Switch the central area between the thumbnail grid and the map."""
+        if page == "map":
+            target = self.map_view
+            source = self.map_view.map
+        else:
+            target = self.center_stack.widget(0)
+            source = self.gallery.viewport()
+        if self.center_stack.currentWidget() is target:
+            return
+        self.center_stack.setCurrentWidget(target)
+        self.top_bar.set_backdrop_source(source)
+
+    def _show_map_section(self) -> None:
+        self.sidebar.select_section("map")
+        if self._section != "map":
+            self._on_section_selected("map")
+
+    def _on_map_view_moved(self, *_args) -> None:
         self.top_bar.invalidate_backdrop()
 
     def _update_empty_state(self) -> None:
@@ -947,5 +1035,11 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         self.settings.setValue("gallery/icon_size", self.zoom_slider.value())
+        try:
+            from .tiles import tile_loader
+
+            tile_loader().shutdown()
+        except Exception:  # pragma: no cover - shutdown must never block exit
+            pass
         self.catalog.close()
         super().closeEvent(event)
