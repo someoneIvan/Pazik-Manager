@@ -15,6 +15,12 @@ from types import SimpleNamespace
 
 import pytest
 
+# Never touch the network from the test-suite: the map widgets must behave
+# exactly like they do offline.  Force OpenStreetMap so a developer's local
+# Yandex API key cannot affect the tests.
+os.environ["PAZIK_OFFLINE"] = "1"
+os.environ["PAZIK_TILE_PROVIDER"] = "osm"
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _isolated_data_dir():

@@ -214,6 +214,12 @@ class Sidebar(GlassSurface):
                 "Все фотографии в каталоге",
             ),
             (
+                "map",
+                "Карта",
+                icons.map_icon(pal.muted),
+                "Все фотографии с координатами на карте",
+            ),
+            (
                 "untagged",
                 "Без тегов",
                 icons.untagged_icon(pal.muted),
@@ -300,7 +306,7 @@ class Sidebar(GlassSurface):
                 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
             count_font = QFont(self.font())
-            count_font.setPointSizeF(8.5)
+            count_font.setPixelSize(12)
             item.setFont(1, count_font)
             item.setForeground(1, QColor(pal.muted))
         if tooltip:
@@ -313,7 +319,7 @@ class Sidebar(GlassSurface):
         item = QTreeWidgetItem(self.tree, [label, ""])
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         font = QFont(self.font())
-        font.setPointSizeF(8.0)
+        font.setPixelSize(11)
         font.setWeight(QFont.Weight.DemiBold)
         font.setCapitalization(QFont.Capitalization.AllUppercase)
         font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.9)

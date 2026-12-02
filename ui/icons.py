@@ -605,6 +605,50 @@ def open_photo_icon(color: Optional[str] = None) -> QIcon:
 
 
 @lru_cache(maxsize=None)
+def _map_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        outline = QPainterPath()
+        outline.moveTo(3.5, 6.4)
+        outline.lineTo(9.0, 4.2)
+        outline.lineTo(15.0, 6.4)
+        outline.lineTo(20.5, 4.2)
+        outline.lineTo(20.5, 17.6)
+        outline.lineTo(15.0, 19.8)
+        outline.lineTo(9.0, 17.6)
+        outline.lineTo(3.5, 19.8)
+        outline.closeSubpath()
+        p.drawPath(outline)
+        p.drawLine(QPointF(9.0, 4.2), QPointF(9.0, 17.6))
+        p.drawLine(QPointF(15.0, 6.4), QPointF(15.0, 19.8))
+
+    return _render(draw, color)
+
+
+def map_icon(color: Optional[str] = None) -> QIcon:
+    return _map_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
+def _expand_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        # Four outward corner brackets, like "open in a larger view".
+        p.drawLine(QPointF(4.0, 9.0), QPointF(4.0, 4.0))
+        p.drawLine(QPointF(4.0, 4.0), QPointF(9.0, 4.0))
+        p.drawLine(QPointF(15.0, 4.0), QPointF(20.0, 4.0))
+        p.drawLine(QPointF(20.0, 4.0), QPointF(20.0, 9.0))
+        p.drawLine(QPointF(20.0, 15.0), QPointF(20.0, 20.0))
+        p.drawLine(QPointF(20.0, 20.0), QPointF(15.0, 20.0))
+        p.drawLine(QPointF(9.0, 20.0), QPointF(4.0, 20.0))
+        p.drawLine(QPointF(4.0, 20.0), QPointF(4.0, 15.0))
+
+    return _render(draw, color, stroke=1.7)
+
+
+def expand_icon(color: Optional[str] = None) -> QIcon:
+    return _expand_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
 def dot_icon(color: str) -> QIcon:
     """Filled colour dot used as a tag/category bullet."""
     pixmap = QPixmap(_SIZE, _SIZE)

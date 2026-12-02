@@ -22,11 +22,11 @@ _ICON_PATH = _RESOURCE_ROOT / "icons" / "app.png"
 _UI_ICON_DIR = _RESOURCE_ROOT / "icons" / "ui"
 _FONT_DIR = _RESOURCE_ROOT / "fonts"
 
-# Preferred UI typeface: Onest (SIL OFL 1.1, crisp Cyrillic & Latin metrics),
-# falling back cleanly to Geist, Segoe UI Variable, Segoe UI, Inter, etc.
+# Preferred UI typeface: IBM Plex Sans (SIL OFL 1.1, neutral grotesque with
+# full Cyrillic coverage and true variable weights 100-700), falling back
+# cleanly to Segoe UI Variable, Segoe UI, Inter, etc.
 FONT_CANDIDATES = (
-    "Onest",
-    "Geist",
+    "IBM Plex Sans",
     "Segoe UI Variable Text",
     "Segoe UI Variable",
     "Segoe UI",
@@ -36,6 +36,22 @@ FONT_CANDIDATES = (
     "DejaVu Sans",
     "sans-serif",
 )
+
+#: Base UI size in CSS pixels. A step up from the previous 13 px keeps IBM Plex
+#: comfortable to read at 100% DPI without crowding dense panels.
+UI_FONT_PX = 14
+
+#: Type scale in CSS pixels (ascending). Every QSS font-size is derived from
+#: these so the interface keeps one consistent rhythm.
+FONT_PX_2XS = 11.5   # dense captions, calendar header
+FONT_PX_XS = 12      # badges, status bar, tooltips
+FONT_PX_SM = 12.5    # compact secondary text
+FONT_PX_BASE_SM = 13  # secondary text
+FONT_PX_MD = 13.5    # standard secondary text
+FONT_PX_BASE = UI_FONT_PX
+FONT_PX_LG = 14.5    # emphasized values, card headings
+FONT_PX_XL = 15      # photo title, coordinates
+FONT_PX_2XL = 16     # dialog titles, empty state
 
 # Settings keys under QSettings("Pazik", "PazikManager")
 SETTINGS_ORG = "Pazik"
@@ -244,17 +260,17 @@ def _load_bundled_fonts() -> None:
     _fonts_loaded = True
 
 
-def ui_font(point_size: float = 9.75) -> QFont:
-    """Return the application font, resolving the first available candidate."""
+def ui_font(pixel_size: int = UI_FONT_PX) -> QFont:
+    """Return the application font, resolving the first available candidate.
+
+    Sizes are expressed in device-independent pixels (not points) so the font
+    matches the QSS ``font-size`` scale exactly at every display scaling level.
+    """
     _load_bundled_fonts()
     available = set(QFontDatabase.families()) if QApplication.instance() else set()
-    for name in FONT_CANDIDATES:
-        if name in available:
-            font = QFont(name)
-            font.setPointSizeF(point_size)
-            return font
-    font = QFont(FONT_CANDIDATES[0])
-    font.setPointSizeF(point_size)
+    family = next((name for name in FONT_CANDIDATES if name in available), None)
+    font = QFont(family or FONT_CANDIDATES[0])
+    font.setPixelSize(pixel_size)
     return font
 
 
@@ -463,7 +479,7 @@ QWidget {{
     background-color: transparent;
     color: {palette.text};
     font-family: {font_stack};
-    font-size: 13px;
+    font-size: {FONT_PX_BASE}px;
 }}
 
 QMainWindow,
@@ -498,6 +514,41 @@ QFrame#TagChip {{
     border-radius: 8px;
 }}
 
+/* ---- Map overlays ---------------------------------------------------- */
+QFrame#MapToolbar {{
+    background-color: {menu_bg};
+    border: 1px solid {palette.border_strong};
+    border-radius: 8px;
+}}
+
+QLabel#MapBadge {{
+    background-color: {menu_bg};
+    border: 1px solid {palette.border};
+    border-radius: 8px;
+    padding: 4px 10px;
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+}}
+
+QPushButton#MapOpen {{
+    background-color: {menu_bg};
+    border: 1px solid {palette.border_strong};
+    border-radius: 8px;
+    padding: 4px 10px;
+    color: {palette.text};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
+}}
+
+QPushButton#MapOpen:hover {{
+    background-color: {ghost_hover};
+    border-color: {palette.accent};
+}}
+
+QPushButton#MapOpen:pressed {{
+    background-color: {ghost_pressed};
+}}
+
 QFrame#ToolbarDivider {{
     background-color: {palette.divider};
     min-width: 1px;
@@ -512,7 +563,7 @@ QMenuBar {{
     color: {palette.text_secondary};
     padding: 3px 8px;
     border-bottom: 1px solid {palette.border_subtle};
-    font-size: 12.5px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 QMenuBar::item {{
@@ -670,7 +721,7 @@ QPushButton#CompactGhost {{
     border-radius: 6px;
     padding: 3px 8px;
     color: {palette.muted};
-    font-size: 12px;
+    font-size: {FONT_PX_XS}px;
     font-weight: 500;
 }}
 
@@ -709,7 +760,7 @@ QPushButton#ChipRemove {{
     border-radius: 11px;
     padding: 0;
     color: {palette.muted};
-    font-size: 12px;
+    font-size: {FONT_PX_XS}px;
 }}
 
 QPushButton#ChipRemove:hover {{
@@ -794,7 +845,7 @@ QListWidget#Gallery::item {{
 QLabel#EmptyState {{
     background-color: {palette.canvas_bg};
     color: {palette.muted};
-    font-size: 15px;
+    font-size: {FONT_PX_2XL}px;
     padding: 40px;
 }}
 
@@ -964,7 +1015,7 @@ QCalendarWidget QHeaderView::section {{
     color: {palette.muted};
     border: none;
     padding: 4px 2px;
-    font-size: 11px;
+    font-size: {FONT_PX_2XS}px;
     font-weight: 600;
 }}
 
@@ -1016,7 +1067,7 @@ QGroupBox {{
     background-color: {card_bg};
     border: 1px solid {palette.border};
     border-radius: 10px;
-    margin-top: 14px;
+    margin-top: 16px;
     padding: 12px 10px 8px 10px;
 }}
 
@@ -1026,20 +1077,20 @@ QGroupBox::title {{
     left: 10px;
     padding: 0 5px;
     color: {palette.muted};
-    font-size: 11.5px;
+    font-size: {FONT_PX_SM}px;
     font-weight: 600;
 }}
 
 /* ---- Labels & typography hierarchy ---------------------------------- */
 QLabel#SectionTitle {{
-    font-size: 10.5px;
+    font-size: {FONT_PX_2XS}px;
     font-weight: 600;
     letter-spacing: 0.9px;
     color: {palette.muted};
 }}
 
 QLabel#Heading {{
-    font-size: 14px;
+    font-size: {FONT_PX_LG}px;
     font-weight: 700;
     letter-spacing: 1.8px;
     color: {palette.text_strong};
@@ -1047,51 +1098,51 @@ QLabel#Heading {{
 
 QLabel#Muted {{
     color: {palette.muted};
-    font-size: 12.5px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 QLabel#MetaValue {{
     color: {palette.text};
-    font-size: 12.5px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 QLabel#MetaPath {{
     color: {palette.text_secondary};
-    font-size: 12px;
+    font-size: {FONT_PX_BASE_SM}px;
 }}
 
 QLabel#PhotoTitle {{
-    font-size: 14.5px;
+    font-size: {FONT_PX_XL}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
 
 QLabel#GeoCoords {{
-    font-size: 14px;
+    font-size: {FONT_PX_LG}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
 
 QLabel#GeoCoords[placeholder="true"] {{
-    font-size: 12.5px;
+    font-size: {FONT_PX_MD}px;
     font-weight: 400;
     color: {palette.muted};
 }}
 
 QLabel#GeoDms {{
-    font-size: 11px;
+    font-size: {FONT_PX_XS}px;
     color: {palette.muted};
 }}
 
 QLabel#DialogTitle {{
-    font-size: 15px;
+    font-size: {FONT_PX_2XL}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
 
 QLabel#ErrorText {{
     color: {palette.danger};
-    font-size: 12.5px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 QLabel#Preview {{
@@ -1102,7 +1153,7 @@ QLabel#Preview {{
 }}
 
 QLabel#ViewerTitle {{
-    font-size: 13.5px;
+    font-size: {FONT_PX_BASE}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
@@ -1110,7 +1161,7 @@ QLabel#ViewerTitle {{
 QLabel#BadgeValue {{
     color: {palette.accent};
     font-weight: 600;
-    font-size: 12.5px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 /* ---- Status bar ----------------------------------------------------- */
@@ -1118,7 +1169,7 @@ QStatusBar {{
     background-color: {palette.window_bg};
     color: {palette.muted};
     border-top: 1px solid {palette.divider};
-    font-size: 12px;
+    font-size: {FONT_PX_BASE_SM}px;
 }}
 
 QStatusBar::item {{
@@ -1149,9 +1200,9 @@ QProgressBar {{
     border-radius: 5px;
     text-align: center;
     color: {palette.text};
-    font-size: 11px;
-    min-height: 12px;
-    max-height: 14px;
+    font-size: {FONT_PX_2XS}px;
+    min-height: 14px;
+    max-height: 18px;
 }}
 
 QProgressBar::chunk {{
@@ -1200,7 +1251,7 @@ QToolTip {{
     border: 1px solid {palette.border_strong};
     border-radius: 7px;
     padding: 5px 9px;
-    font-size: 12px;
+    font-size: {FONT_PX_BASE_SM}px;
 }}
 """
 

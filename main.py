@@ -100,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
 
     _install_translations(app)
 
-    # Onest (bundled in resources/fonts, or the best available fallback).
+    # IBM Plex Sans (bundled in resources/fonts, or the best available fallback).
     app.setFont(ui_font())
 
     icon = app_icon()

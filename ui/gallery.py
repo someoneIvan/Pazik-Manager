@@ -156,7 +156,7 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         count = index.data(_GROUP_COUNT_ROLE)
 
         font = QFont(option.font)
-        font.setPointSizeF(9.8)
+        font.setPixelSize(14)
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
         fm = QFontMetrics(font)
@@ -178,7 +178,7 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         if count is not None:
             count_text = str(count)
             cfont = QFont(option.font)
-            cfont.setPointSizeF(8.5)
+            cfont.setPixelSize(12)
             cfont.setWeight(QFont.Weight.Medium)
             painter.setFont(cfont)
             cfm = QFontMetrics(cfont)
@@ -293,7 +293,7 @@ class _GalleryItemDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(pal.amber))
             painter.drawEllipse(badge)
             bf = QFont(option.font)
-            bf.setPointSizeF(8.0)
+            bf.setPixelSize(11)
             bf.setWeight(QFont.Weight.Bold)
             painter.setFont(bf)
             painter.setPen(QColor("#111317"))
@@ -308,7 +308,7 @@ class _GalleryItemDelegate(QStyledItemDelegate):
             max(16.0, cell.bottom() - thumb_rect.bottom() - 6.0),
         )
         cfont = QFont(option.font)
-        cfont.setPointSizeF(8.8)
+        cfont.setPixelSize(13)
         cfont.setWeight(
             QFont.Weight.Medium if selected else QFont.Weight.Normal
         )

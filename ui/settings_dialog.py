@@ -243,7 +243,7 @@ class _ThemeCard(QAbstractButton):
         # Title + subtitle + selection dot
         text_top = mock.bottom() + 9
         title_font = QFont(self.font())
-        title_font.setPointSizeF(9.5)
+        title_font.setPixelSize(13)
         title_font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(title_font)
         painter.setPen(QColor(active_pal.text_strong))
@@ -254,7 +254,7 @@ class _ThemeCard(QAbstractButton):
         )
 
         sub_font = QFont(self.font())
-        sub_font.setPointSizeF(8.2)
+        sub_font.setPixelSize(11)
         painter.setFont(sub_font)
         painter.setPen(QColor(active_pal.muted))
         painter.drawText(

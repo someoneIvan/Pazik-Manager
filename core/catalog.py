@@ -49,6 +49,7 @@ class PhotoQuery:
     date_to: Optional[str] = None
     camera_model: Optional[str] = None
     missing: Optional[bool] = None  # None = ignore, True/False = filter
+    has_location: Optional[bool] = None  # None = ignore, True/False = filter
     limit: Optional[int] = None
     offset: int = 0
 
@@ -302,6 +303,12 @@ class Catalog:
         if query.missing is not None:
             where.append("p.is_missing = ?")
             params.append(1 if query.missing else 0)
+
+        if query.has_location is not None:
+            if query.has_location:
+                where.append("p.latitude IS NOT NULL AND p.longitude IS NOT NULL")
+            else:
+                where.append("(p.latitude IS NULL OR p.longitude IS NULL)")
 
         if query.untagged:
             where.append(

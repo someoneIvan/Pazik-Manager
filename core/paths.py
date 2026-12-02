@@ -52,6 +52,15 @@ def thumbnail_cache_dir() -> Path:
     return path
 
 
+def tile_cache_dir(subdir: str = "") -> Path:
+    """Directory holding downloaded map tiles (OpenStreetMap/Yandex raster cache)."""
+    path = cache_dir() / "tiles"
+    if subdir:
+        path = path / subdir
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def logs_dir() -> Path:
     """Directory holding application log files."""
     path = data_dir() / "logs"
