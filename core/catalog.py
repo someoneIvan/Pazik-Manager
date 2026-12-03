@@ -268,6 +268,34 @@ class Catalog:
             )
         return int(r["c"]) if r else 0
 
+    def navigation_counts(self) -> dict[str, int]:
+        """Counts for the fixed sidebar sections, in a single query.
+
+        The numbers are deliberately catalogue-wide (not current-query) so the
+        navigation stays stable while the user filters the gallery.
+        """
+        r = self.db.query_one(
+            "SELECT "
+            "  COUNT(*) AS all_count, "
+            "  COALESCE(SUM(CASE WHEN p.is_missing = 1 THEN 1 ELSE 0 END), 0) "
+            "    AS missing_count, "
+            "  COALESCE(SUM(CASE WHEN p.latitude IS NOT NULL "
+            "    AND p.longitude IS NOT NULL THEN 1 ELSE 0 END), 0) "
+            "    AS located_count, "
+            "  COALESCE(SUM(CASE WHEN NOT EXISTS ("
+            "    SELECT 1 FROM photo_tags pt WHERE pt.photo_id = p.id"
+            "  ) THEN 1 ELSE 0 END), 0) AS untagged_count "
+            "FROM photos p"
+        )
+        if not r:
+            return {"all": 0, "map": 0, "untagged": 0, "missing": 0}
+        return {
+            "all": int(r["all_count"]),
+            "map": int(r["located_count"]),
+            "untagged": int(r["untagged_count"]),
+            "missing": int(r["missing_count"]),
+        }
+
     def search(self, query: PhotoQuery) -> list[Photo]:
         """Return photos matching *query*, ordered by shooting date then name."""
         where: list[str] = []

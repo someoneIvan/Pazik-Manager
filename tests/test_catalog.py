@@ -72,6 +72,25 @@ def test_upsert_photo_no_duplicates(catalog: Catalog, tmp_path):
     assert photo.size_bytes == 200
 
 
+def test_navigation_counts(catalog: Catalog, tmp_path):
+    lib = catalog.add_library(tmp_path)
+    first = _add_photo(catalog, lib.id, make_jpeg(tmp_path / "n1.jpg"))
+    second = _add_photo(catalog, lib.id, make_jpeg(tmp_path / "n2.jpg"))
+    _add_photo(catalog, lib.id, make_jpeg(tmp_path / "n3.jpg"))
+
+    catalog.set_photo_location(first, 55.7558, 37.6173)
+    tag = catalog.create_tag("Москва", catalog.list_categories()[0].id)
+    catalog.add_tag_to_photo(first, tag.id)
+    catalog.db.execute("UPDATE photos SET is_missing = 1 WHERE id = ?", (second,))
+    catalog.db.commit()
+
+    counts = catalog.navigation_counts()
+    assert counts["all"] == 3
+    assert counts["map"] == 1
+    assert counts["untagged"] == 2
+    assert counts["missing"] == 1
+
+
 def test_tag_crud(catalog: Catalog):
     cat = catalog.list_categories()[0]
     tag = catalog.create_tag("Bus 1234", cat.id)

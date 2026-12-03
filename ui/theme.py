@@ -640,6 +640,24 @@ QLineEdit#SearchField:focus {{
     border: 1px solid {accent_focus_ring};
 }}
 
+QLineEdit#SidebarSearch {{
+    background-color: {palette.input_bg};
+    border: 1px solid {palette.border_subtle};
+    border-radius: 6px;
+    padding: 3px 7px;
+    color: {palette.text};
+    font-size: {FONT_PX_XS}px;
+}}
+
+QLineEdit#SidebarSearch:hover {{
+    border-color: {palette.border_strong};
+}}
+
+QLineEdit#SidebarSearch:focus {{
+    background-color: {palette.input_focus_bg};
+    border: 1px solid {accent_focus_ring};
+}}
+
 /* ---- Buttons -------------------------------------------------------- */
 QPushButton {{
     background-color: {palette.control_bg};
@@ -772,6 +790,7 @@ QPushButton#PanelIconButton:pressed {{
 }}
 
 QPushButton#PanelIconButton:focus {{
+    background-color: transparent;
     border-color: {accent_focus_ring};
 }}
 
@@ -861,14 +880,15 @@ QTreeWidget#SidebarTree {{
     background-color: transparent;
     border: none;
     outline: none;
-    show-decoration-selected: 1;
+    show-decoration-selected: 0;
+    font-size: {FONT_PX_BASE_SM}px;
 }}
 
 QTreeWidget#SidebarTree::item {{
     background: transparent;
     border: none;
-    border-radius: 7px;
-    padding: 4px 5px;
+    border-radius: 6px;
+    padding: 3px 5px;
 }}
 
 QTreeWidget#SidebarTree::item:hover,
@@ -1210,9 +1230,9 @@ QLabel#PanelSectionTitle {{
 }}
 
 QLabel#Heading {{
-    font-size: {FONT_PX_LG}px;
+    font-size: {FONT_PX_BASE_SM}px;
     font-weight: 700;
-    letter-spacing: 1.8px;
+    letter-spacing: 1.2px;
     color: {palette.text_strong};
 }}
 

@@ -852,7 +852,9 @@ class MainWindow(QMainWindow):
             self._on_photo_selected(photo_id)
 
     def _on_geo_changed(self, _photo_id: int) -> None:
-        # The all-photos map must pick up a point that was just set or cleared.
+        # The all-photos map and the sidebar's "Карта" counter must pick up a
+        # point that was just set or cleared.
+        self.sidebar.reload(keep_selection=True)
         if self._section == "map":
             self._schedule_refresh()
 
