@@ -1,6 +1,12 @@
 # Icons
 
-- `app.png` — application / window / taskbar icon.
+- `app.png` — 512 px master artwork (kept for reference / re-generating the
+  Windows icon).
+- `app.ico` — multi-resolution Windows icon (16–256 px) generated from the
+  same artwork with `python resources/icons/make_icon.py`. The application
+  prefers it when present; otherwise `ui.theme.app_icon()` draws the identical
+  mark in code, so a plain checkout still gets a proper taskbar icon.
+- `make_icon.py` — one-off generator for `app.ico` (requires Pillow).
 - `yandex_logo_ru.png` — official Russian Yandex logo from the Tiles API
   package (https://yandex.ru/maps-api/docs/tiles-api/index.html); shown in the
   corner of every Yandex map.

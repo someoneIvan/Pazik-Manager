@@ -9,18 +9,37 @@ real time.
 
 from __future__ import annotations
 
+import logging
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QObject, QSettings, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPalette
+from PyQt6.QtCore import QObject, QSettings, Qt, pyqtSignal
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QIcon,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+)
 from PyQt6.QtWidgets import QApplication
+
+log = logging.getLogger(__name__)
 
 _RESOURCE_ROOT = Path(__file__).resolve().parent.parent / "resources"
 _ICON_PATH = _RESOURCE_ROOT / "icons" / "app.png"
 _UI_ICON_DIR = _RESOURCE_ROOT / "icons" / "ui"
 _FONT_DIR = _RESOURCE_ROOT / "fonts"
+
+#: Windows AppUserModelID.  Windows groups and labels taskbar buttons by this
+#: identifier, so it must be set before any window is shown or the taskbar
+#: falls back to the generic Python / console icon.
+APP_USER_MODEL_ID = "Pazik.PazikManager"
 
 # Preferred UI typeface: IBM Plex Sans (SIL OFL 1.1, neutral grotesque with
 # full Cyrillic coverage and true variable weights 100-700), falling back
@@ -1597,11 +1616,136 @@ def load_stylesheet() -> str:
     return theme_manager().stylesheet()
 
 
+#: Raster sizes bundled into ``resources/icons/app.ico`` by
+#: ``resources/icons/make_icon.py``.  Windows picks the closest match for the
+#: current DPI, so 16/32/48 px keep the taskbar button crisp.
+_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
+_ICON_CACHE: Optional[QIcon] = None
+_ICON_CACHE_KEY: Optional[bool] = None
+_TASKBAR_ID_APPLIED = False
+
+
+def _draw_app_glyph(painter: QPainter, size: int, dark: bool) -> None:
+    """Paint the Pazik mark on a *size* × *size* grid.
+
+    A rounded dark tile carries an upright white photograph with an accent-blue
+    viewfinder corner and one accent bar.  Upright (not tilted) and with very
+    few shapes, so it stays legible at the 16–32 px taskbar sizes.  Everything
+    is drawn in code so the icon follows the active theme.
+    """
+    painter.save()
+    painter.scale(size / 512.0, size / 512.0)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    background = QColor("#14161a") if dark else QColor("#eef1f6")
+    accent = QColor("#4f8cff")
+    paper = QColor("#ffffff") if dark else QColor("#1b1e24")
+
+    tile = QPainterPath()
+    tile.addRoundedRect(28, 28, 456, 456, 104, 104)
+    painter.fillPath(tile, background)
+
+    # Photograph: one upright sheet with generous margins.
+    sheet = QPainterPath()
+    sheet.addRoundedRect(132, 108, 248, 296, 22, 22)
+    painter.fillPath(sheet, paper)
+
+    # Viewfinder corner (the detail that reads as "photo" when tiny).
+    corner = QPainterPath()
+    corner.moveTo(176, 300)
+    corner.lineTo(176, 196)
+    corner.lineTo(280, 196)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    pen = QPen(accent, 28)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.strokePath(corner, pen)
+
+    # One accent bar grounds the sheet without adding noise.
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(accent)
+    painter.drawRoundedRect(176, 336, 160, 26, 13, 13)
+
+    painter.restore()
+
+
+def _build_icon_pixmap(size: int, dark: bool) -> QPixmap:
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    _draw_app_glyph(painter, size, dark)
+    painter.end()
+    return pixmap
+
+
+def _build_icon(dark: bool) -> QIcon:
+    """Bake one 256 px master, then let Qt downscale for the smaller sizes.
+
+    Rendering 16/24/32 px from scratch made the thin strokes disintegrate;
+    scaling a single master keeps the geometry intact at every size.
+    """
+    master = _build_icon_pixmap(256, dark)
+    icon = QIcon()
+    for size in _ICON_SIZES:
+        pixmap = (
+            master
+            if size == 256
+            else master.scaled(
+                size,
+                size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        icon.addPixmap(pixmap, QIcon.Mode.Normal)
+        icon.addPixmap(pixmap, QIcon.Mode.Disabled, QIcon.State.Off)
+    return icon
+
+
+def set_taskbar_icon() -> None:
+    """Make Windows show the Pazik icon on the taskbar.
+
+    Windows groups and labels taskbar buttons by AppUserModelID; without it the
+    window is filed under ``python.exe`` with the generic console icon.  The
+    window icon itself is set by :func:`app_icon` in ``main.py`` and refreshed
+    on theme changes.  Best-effort and a no-op off Windows.
+    """
+    global _TASKBAR_ID_APPLIED
+    if _TASKBAR_ID_APPLIED or sys.platform != "win32":
+        return
+    _TASKBAR_ID_APPLIED = True
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            APP_USER_MODEL_ID
+        )
+    except Exception:  # pragma: no cover - platform best-effort
+        log.debug("Could not set the Windows AppUserModelID", exc_info=True)
+
+
 def app_icon() -> QIcon:
-    """Return the bundled application icon, or an empty QIcon if missing."""
-    if _ICON_PATH.is_file():
-        return QIcon(str(_ICON_PATH))
-    return QIcon()
+    """Return the application icon used by the window and the taskbar.
+
+    ``app.ico`` wins when present (crisp at every Windows DPI); otherwise the
+    same mark is drawn in code so a plain checkout still gets a proper icon.
+    The result is cached per theme (dark / light).
+    """
+    global _ICON_CACHE, _ICON_CACHE_KEY
+    dark = theme_manager().config.is_dark
+    if _ICON_CACHE is not None and _ICON_CACHE_KEY == dark:
+        return _ICON_CACHE
+    ico_path = _RESOURCE_ROOT / "icons" / "app.ico"
+    icon = QIcon(str(ico_path)) if ico_path.is_file() else QIcon()
+    if icon.isNull():
+        icon = _build_icon(dark)
+    if icon.isNull() and _ICON_PATH.is_file():
+        icon = QIcon(str(_ICON_PATH))
+    _ICON_CACHE = icon
+    _ICON_CACHE_KEY = dark
+    return icon
 
 
 def accent_color() -> QColor:

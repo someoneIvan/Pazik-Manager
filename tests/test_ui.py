@@ -262,6 +262,27 @@ def test_filter_panel_has_no_state_section(qapp):
     panel.close()
 
 
+def test_app_icon_is_available_and_themed(qapp):
+    from ui.theme import ThemeConfig, app_icon, theme_manager
+
+    manager = theme_manager()
+    original = manager.config
+    try:
+        manager.set_config(ThemeConfig("dark", True, 50), persist=False)
+        dark_icon = app_icon()
+        assert not dark_icon.isNull()
+        assert not dark_icon.pixmap(32, 32).isNull()
+
+        manager.set_config(ThemeConfig("light", True, 50), persist=False)
+        light_icon = app_icon()
+        assert not light_icon.isNull()
+        assert not light_icon.pixmap(32, 32).isNull()
+    finally:
+        manager.set_config(original, persist=False)
+        # Keep the cache consistent with the restored theme for later tests.
+        app_icon()
+
+
 def test_settings_dialog_controls(qapp, monkeypatch):
     from ui.settings_dialog import SettingsDialog
     from ui.theme import ThemeConfig, ThemeManager, theme_manager

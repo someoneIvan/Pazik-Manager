@@ -23,7 +23,12 @@ from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 from core import exiftool  # noqa: E402
 from core.catalog import Catalog  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
-from ui.theme import app_icon, theme_manager, ui_font  # noqa: E402
+from ui.theme import (  # noqa: E402
+    app_icon,
+    set_taskbar_icon,
+    theme_manager,
+    ui_font,
+)
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationDisplayName("Pazik Manager")
     app.setOrganizationName("Pazik")
     app.setStyle("Fusion")
+
+    # Windows taskbar grouping + icon must be set before any window exists.
+    set_taskbar_icon()
 
     _install_translations(app)
 

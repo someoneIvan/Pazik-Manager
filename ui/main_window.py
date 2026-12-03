@@ -54,7 +54,13 @@ from .photo_info import PhotoInfo
 from .settings_dialog import SettingsDialog
 from .sidebar import Sidebar
 from .tag_editor import TagManagerDialog
-from .theme import IconProvider, ThemeConfig, ThemePalette, theme_manager
+from .theme import (
+    IconProvider,
+    ThemeConfig,
+    ThemePalette,
+    app_icon,
+    theme_manager,
+)
 from .viewer import ImageViewer
 from .workers import ScanWorker
 
@@ -85,6 +91,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Pazik Manager")
         self.resize(1360, 860)
         self.setObjectName("RootView")
+        icon = app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
 
         # Filter/selection state
         self._library_id: Optional[int] = None
@@ -408,6 +417,9 @@ class MainWindow(QMainWindow):
         mgr = theme_manager()
         mgr.apply_to_app()
         self._refresh_toolbar_icons(mgr.palette)
+        icon = app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         apply_win11_window_chrome(
             self, mgr.config.is_dark, mgr.config.effective_glass
         )
@@ -434,6 +446,9 @@ class MainWindow(QMainWindow):
         self._palette = palette
         if changed_palette:
             self._refresh_toolbar_icons(palette)
+            icon = app_icon()
+            if not icon.isNull():
+                self.setWindowIcon(icon)
         apply_win11_window_chrome(self, config.is_dark, config.effective_glass)
         self.top_bar.invalidate_backdrop()
 
