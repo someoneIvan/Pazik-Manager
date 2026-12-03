@@ -1,4 +1,4 @@
-"""Right-hand filter panel (shooting date range and camera model)."""
+"""Compact right-hand filter block (shooting date range and camera model)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,11 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
-    QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -27,85 +28,134 @@ _DEFAULT_FROM = QDate(1990, 1, 1)
 
 
 class FilterPanel(QWidget):
-    """Collects filter criteria and emits :attr:`changed` when they change."""
+    """Collects filter criteria and emits :attr:`changed` when they change.
+
+    The layout is deliberately flat: a title row, then three compact form rows.
+    It replaces the previous stack of rounded cards so the inspector above the
+    photo information stays out of the way and leaves more room for metadata.
+    """
 
     changed = pyqtSignal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self.setObjectName("FilterPanel")
         self._loading = False
         self._palette = theme_manager().palette
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(14, 12, 14, 10)
-        root.setSpacing(8)
+        root.setContentsMargins(12, 9, 12, 10)
+        root.setSpacing(7)
 
         header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(6)
-        self._header_icon = QLabel()
-        header.addWidget(self._header_icon)
-        title = QLabel("ФИЛЬТРЫ")
-        title.setObjectName("SectionTitle")
+        title = QLabel("Фильтры")
+        title.setObjectName("PanelTitle")
         header.addWidget(title)
+
+        self.count_label = QLabel("0")
+        self.count_label.setObjectName("FilterCount")
+        self.count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.count_label.setFixedHeight(16)
+        self.count_label.setMinimumWidth(16)
+        self.count_label.setToolTip("Активных фильтров")
+        self.count_label.hide()
+        header.addWidget(self.count_label)
         header.addStretch(1)
-        self.reset_btn = QPushButton("Сбросить")
-        self.reset_btn.setObjectName("CompactGhost")
-        self.reset_btn.setToolTip("Сбросить все фильтры")
+
+        self.reset_btn = QPushButton()
+        self.reset_btn.setObjectName("PanelIconButton")
+        self.reset_btn.setFixedSize(24, 24)
+        self.reset_btn.setIconSize(QSize(14, 14))
+        self.reset_btn.setToolTip("Сбросить фильтры")
+        self.reset_btn.setAccessibleName("Сбросить фильтры")
         self.reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reset_btn.clicked.connect(self.reset)
+        self.reset_btn.hide()
         header.addWidget(self.reset_btn)
+
+        self.collapse_btn = QPushButton()
+        self.collapse_btn.setObjectName("PanelIconButton")
+        self.collapse_btn.setFixedSize(24, 24)
+        self.collapse_btn.setIconSize(QSize(14, 14))
+        self.collapse_btn.setToolTip("Свернуть фильтры")
+        self.collapse_btn.setAccessibleName("Свернуть фильтры")
+        self.collapse_btn.setCheckable(True)
+        self.collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.collapse_btn.toggled.connect(self._set_collapsed)
+        header.addWidget(self.collapse_btn)
         root.addLayout(header)
 
-        # --- date range ---------------------------------------------------
-        date_card, date_layout = self._card()
-        date_hdr, self._date_icon = self._group_label("Дата съёмки")
-        date_layout.addLayout(date_hdr)
+        self._content = QWidget()
+        self._content.setObjectName("FilterContent")
+        grid = QGridLayout(self._content)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(5)
+        grid.setColumnStretch(1, 1)
+
+        date_label = QLabel("Дата")
+        date_label.setObjectName("MetaKey")
+        date_label.setFixedWidth(46)
+        date_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
+        grid.addWidget(date_label, 0, 0, 2, 1)
 
         from_row = QHBoxLayout()
-        from_row.setSpacing(8)
+        from_row.setContentsMargins(0, 0, 0, 0)
+        from_row.setSpacing(5)
         self.enable_from = QCheckBox("С")
-        self.enable_from.setFixedWidth(44)
+        self.enable_from.setObjectName("FilterToggle")
+        self.enable_from.setToolTip("Ограничить снизу")
+        self.enable_from.setFixedWidth(30)
         self.enable_from.toggled.connect(self._on_from_toggled)
-        self.date_from = self._make_date_edit()
+        self.date_from = self._make_date_edit("Нижняя граница даты съёмки")
         from_row.addWidget(self.enable_from)
         from_row.addWidget(self.date_from, 1)
-        date_layout.addLayout(from_row)
+        grid.addLayout(from_row, 0, 1)
 
         to_row = QHBoxLayout()
-        to_row.setSpacing(8)
+        to_row.setContentsMargins(0, 0, 0, 0)
+        to_row.setSpacing(5)
         self.enable_to = QCheckBox("По")
-        self.enable_to.setFixedWidth(44)
+        self.enable_to.setObjectName("FilterToggle")
+        self.enable_to.setToolTip("Ограничить сверху")
+        self.enable_to.setFixedWidth(30)
         self.enable_to.toggled.connect(self._on_to_toggled)
-        self.date_to = self._make_date_edit()
+        self.date_to = self._make_date_edit("Верхняя граница даты съёмки")
         to_row.addWidget(self.enable_to)
         to_row.addWidget(self.date_to, 1)
-        date_layout.addLayout(to_row)
-        root.addWidget(date_card)
+        grid.addLayout(to_row, 1, 1)
 
-        # --- camera -------------------------------------------------------
-        camera_card, camera_layout = self._card()
-        camera_hdr, self._camera_icon = self._group_label("Камера")
-        camera_layout.addLayout(camera_hdr)
+        camera_label = QLabel("Камера")
+        camera_label.setObjectName("MetaKey")
+        camera_label.setFixedWidth(46)
+        grid.addWidget(camera_label, 2, 0)
+
         self.camera = QComboBox()
+        self.camera.setObjectName("FilterCombo")
+        self.camera.setFixedHeight(28)
+        self.camera.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
         self.camera.addItem("Любая", None)
         self.camera.currentIndexChanged.connect(self._emit)
-        camera_layout.addWidget(self.camera)
-        root.addWidget(camera_card)
+        grid.addWidget(self.camera, 2, 1)
 
-        root.addStretch(1)
+        root.addWidget(self._content)
 
         self._refresh_icons(theme_manager().palette)
         theme_manager().changed.connect(self._on_theme_changed)
+        self._update_state()
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
-        self._header_icon.setPixmap(
-            icons.filter_icon(palette.muted).pixmap(QSize(14, 14))
-        )
-        self._date_icon.setPixmap(
-            icons.calendar_icon(palette.muted).pixmap(QSize(14, 14))
-        )
-        self._camera_icon.setPixmap(
-            icons.camera_icon(palette.muted).pixmap(QSize(14, 14))
+        self.reset_btn.setIcon(icons.refresh_icon(palette.muted))
+        self.collapse_btn.setIcon(
+            icons.chevron_right_icon(palette.muted)
+            if self.collapse_btn.isChecked()
+            else icons.chevron_down_icon(palette.muted)
         )
 
     def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
@@ -114,34 +164,30 @@ class FilterPanel(QWidget):
         self._palette = palette
         self._refresh_icons(palette)
 
+    def _set_collapsed(self, collapsed: bool) -> None:
+        self._content.setVisible(not collapsed)
+        self.collapse_btn.setToolTip(
+            "Развернуть фильтры" if collapsed else "Свернуть фильтры"
+        )
+        self.collapse_btn.setAccessibleName(
+            "Развернуть фильтры" if collapsed else "Свернуть фильтры"
+        )
+        self._refresh_icons(self._palette)
+
     # -- construction helpers ---------------------------------------------
-    @staticmethod
-    def _card() -> tuple[QFrame, QVBoxLayout]:
-        card = QFrame()
-        card.setObjectName("FilterCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(11, 9, 11, 10)
-        layout.setSpacing(7)
-        return card, layout
-
-    @staticmethod
-    def _group_label(text: str) -> tuple[QHBoxLayout, QLabel]:
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        icon_label = QLabel()
-        row.addWidget(icon_label)
-        label = QLabel(text)
-        label.setObjectName("Muted")
-        row.addWidget(label)
-        row.addStretch(1)
-        return row, icon_label
-
-    def _make_date_edit(self) -> QDateEdit:
+    def _make_date_edit(self, tooltip: str) -> QDateEdit:
         edit = QDateEdit()
+        edit.setObjectName("FilterDate")
         edit.setCalendarPopup(True)
         edit.setDisplayFormat("dd.MM.yyyy")
         edit.setDateRange(_MIN_DATE, QDate(2999, 12, 31))
         edit.setSpecialValueText("—")
+        edit.setFixedHeight(28)
+        edit.setMinimumWidth(86)
+        edit.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        edit.setToolTip(tooltip)
         # Start at the minimum so the editor shows "—" while disabled.
         edit.setDate(_MIN_DATE)
         edit.setEnabled(False)
@@ -159,6 +205,7 @@ class FilterPanel(QWidget):
         idx = self.camera.findData(current)
         self.camera.setCurrentIndex(idx if idx >= 0 else 0)
         self._loading = False
+        self._update_state()
 
     def values(self) -> dict:
         return {
@@ -207,6 +254,19 @@ class FilterPanel(QWidget):
                 self.date_to.setDate(self.date_from.date())
                 self._loading = False
 
+    def _update_state(self) -> None:
+        active = (
+            int(self.enable_from.isChecked())
+            + int(self.enable_to.isChecked())
+            + int(self.camera.currentData() is not None)
+        )
+        self.reset_btn.setVisible(active > 0)
+        self.count_label.setVisible(active > 0)
+        if active:
+            self.count_label.setText(str(active))
+            self.count_label.setToolTip(f"Активных фильтров: {active}")
+
     def _emit(self) -> None:
         if not self._loading:
+            self._update_state()
             self.changed.emit()

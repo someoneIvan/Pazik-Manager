@@ -258,18 +258,16 @@ class MainWindow(QMainWindow):
 
         right = GlassSurface(role="right_panel")
         right.setObjectName("RightPanel")
-        right.setMinimumWidth(292)
+        right.setMinimumWidth(300)
         right_l = QVBoxLayout(right)
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(0)
 
-        right_split = QSplitter(Qt.Orientation.Vertical)
-        right_split.addWidget(self.filters)
-        right_split.addWidget(self.photo_info)
-        right_split.setStretchFactor(0, 0)
-        right_split.setStretchFactor(1, 1)
-        right_split.setSizes([195, 645])
-        right_l.addWidget(right_split)
+        # The inspector owns its own scroll area, so a vertical splitter only
+        # added a decorative handle and wasted space. Filters collapse instead.
+        right_l.addWidget(self.filters)
+        right_l.addWidget(self._panel_divider())
+        right_l.addWidget(self.photo_info, 1)
 
         # --- assembly -----------------------------------------------------
         center = QWidget()
@@ -320,6 +318,13 @@ class MainWindow(QMainWindow):
     def _toolbar_divider() -> QFrame:
         div = QFrame()
         div.setObjectName("ToolbarDivider")
+        return div
+
+    @staticmethod
+    def _panel_divider() -> QFrame:
+        div = QFrame()
+        div.setObjectName("PanelDivider")
+        div.setFixedHeight(1)
         return div
 
     def _build_menu(self) -> None:

@@ -565,6 +565,22 @@ def chevron_right_icon(color: Optional[str] = None) -> QIcon:
 
 
 @lru_cache(maxsize=None)
+def _chevron_down_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        path = QPainterPath()
+        path.moveTo(5.5, 9.2)
+        path.lineTo(12.0, 15.5)
+        path.lineTo(18.5, 9.2)
+        p.drawPath(path)
+
+    return _render(draw, color, stroke=1.9)
+
+
+def chevron_down_icon(color: Optional[str] = None) -> QIcon:
+    return _chevron_down_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
 def _zoom_in_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         p.drawLine(QPointF(12.0, 6.0), QPointF(12.0, 18.0))

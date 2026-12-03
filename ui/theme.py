@@ -361,11 +361,6 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
             if g <= 0.0
             else f"rgba(32, 35, 42, {0.97 - 0.08 * g:.3f})"
         )
-        chip_bg = (
-            "rgba(255, 255, 255, 0.04)"
-            if g <= 0.0
-            else f"rgba(255, 255, 255, {0.045 + 0.03 * g:.3f})"
-        )
         scroll_handle = "rgba(255, 255, 255, 0.14)"
         scroll_handle_hover = "rgba(255, 255, 255, 0.26)"
         slider_groove = "rgba(255, 255, 255, 0.12)"
@@ -444,11 +439,6 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
             if g <= 0.0
             else f"rgba(252, 253, 255, {0.97 - 0.08 * g:.3f})"
         )
-        chip_bg = (
-            "rgba(15, 20, 30, 0.035)"
-            if g <= 0.0
-            else f"rgba(255, 255, 255, {0.65 + 0.15 * g:.3f})"
-        )
         scroll_handle = "rgba(15, 20, 30, 0.18)"
         scroll_handle_hover = "rgba(15, 20, 30, 0.32)"
         slider_groove = "rgba(15, 20, 30, 0.13)"
@@ -509,9 +499,16 @@ QFrame#SettingsCard {{
 }}
 
 QFrame#TagChip {{
-    background-color: {chip_bg};
+    background-color: {palette.card_bg};
     border: 1px solid {palette.border};
-    border-radius: 8px;
+    border-radius: 6px;
+}}
+
+QFrame#PanelDivider {{
+    background-color: {palette.divider};
+    border: none;
+    min-height: 1px;
+    max-height: 1px;
 }}
 
 /* ---- Map overlays ---------------------------------------------------- */
@@ -754,13 +751,68 @@ QPushButton#IconButton:focus {{
     border-color: {accent_focus_ring};
 }}
 
+/* Flat icon actions used by the inspector / filter header. */
+QPushButton#PanelIconButton {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0px;
+    color: {palette.muted};
+    font-size: {FONT_PX_LG}px;
+    font-weight: 500;
+}}
+
+QPushButton#PanelIconButton:hover {{
+    background-color: {ghost_hover};
+    border-color: {palette.border};
+}}
+
+QPushButton#PanelIconButton:pressed {{
+    background-color: {ghost_pressed};
+}}
+
+QPushButton#PanelIconButton:focus {{
+    border-color: {accent_focus_ring};
+}}
+
+QPushButton#PanelIconButton:disabled {{
+    color: {palette.disabled_text};
+    background-color: transparent;
+    border-color: transparent;
+}}
+
+QPushButton#Compact {{
+    background-color: transparent;
+    border: 1px solid {palette.border};
+    border-radius: 6px;
+    padding: 3px 9px;
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
+}}
+
+QPushButton#Compact:hover {{
+    background-color: {ghost_hover};
+    border-color: {palette.border_strong};
+    color: {palette.text};
+}}
+
+QPushButton#Compact:pressed {{
+    background-color: {ghost_pressed};
+}}
+
+QPushButton#Compact:disabled {{
+    color: {palette.disabled_text};
+    border-color: {palette.border_subtle};
+}}
+
 QPushButton#ChipRemove {{
     background-color: transparent;
     border: none;
-    border-radius: 11px;
+    border-radius: 8px;
     padding: 0;
     color: {palette.muted};
-    font-size: {FONT_PX_XS}px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 QPushButton#ChipRemove:hover {{
@@ -928,6 +980,44 @@ QComboBox:disabled {{
     border-color: {palette.border_subtle};
 }}
 
+/* Tight single-line inputs used by the compact right-hand filter block. */
+QDateEdit#FilterDate,
+QComboBox#FilterCombo {{
+    background-color: {palette.input_bg};
+    border: 1px solid {palette.border_subtle};
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: {FONT_PX_XS}px;
+    color: {palette.text};
+}}
+
+QDateEdit#FilterDate:hover,
+QComboBox#FilterCombo:hover {{
+    border-color: {palette.border_strong};
+}}
+
+QDateEdit#FilterDate:focus,
+QComboBox#FilterCombo:focus {{
+    border-color: {accent_focus_ring};
+}}
+
+QDateEdit#FilterDate:disabled {{
+    color: {palette.disabled_text};
+    background-color: transparent;
+    border-color: {palette.border_subtle};
+}}
+
+QDateEdit#FilterDate::drop-down,
+QComboBox#FilterCombo::drop-down {{
+    width: 18px;
+}}
+
+QDateEdit#FilterDate::down-arrow,
+QComboBox#FilterCombo::down-arrow {{
+    width: 10px;
+    height: 10px;
+}}
+
 QComboBox::drop-down,
 QDateEdit::drop-down {{
     subcontrol-origin: padding;
@@ -1062,6 +1152,24 @@ QCheckBox::indicator:disabled {{
     background-color: {palette.control_disabled_bg};
 }}
 
+QCheckBox#FilterToggle {{
+    spacing: 4px;
+    color: {palette.muted};
+    font-size: {FONT_PX_XS}px;
+}}
+
+QCheckBox#FilterToggle::indicator {{
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+}}
+
+QCheckBox#FilterToggle::indicator:checked {{
+    background-color: {palette.accent};
+    border-color: {palette.accent};
+    image: url("{check_svg}");
+}}
+
 /* ---- Group boxes ---------------------------------------------------- */
 QGroupBox {{
     background-color: {card_bg};
@@ -1089,6 +1197,18 @@ QLabel#SectionTitle {{
     color: {palette.muted};
 }}
 
+QLabel#PanelTitle {{
+    font-size: {FONT_PX_MD}px;
+    font-weight: 600;
+    color: {palette.text_strong};
+}}
+
+QLabel#PanelSectionTitle {{
+    font-size: {FONT_PX_SM}px;
+    font-weight: 600;
+    color: {palette.text_secondary};
+}}
+
 QLabel#Heading {{
     font-size: {FONT_PX_LG}px;
     font-weight: 700;
@@ -1101,36 +1221,80 @@ QLabel#Muted {{
     font-size: {FONT_PX_MD}px;
 }}
 
+QLabel#MutedSmall {{
+    color: {palette.muted};
+    font-size: {FONT_PX_XS}px;
+}}
+
+QLabel#PanelHint {{
+    color: {palette.muted};
+    font-size: {FONT_PX_2XS}px;
+}}
+
+QLabel#MetaKey {{
+    color: {palette.muted};
+    font-size: {FONT_PX_XS}px;
+}}
+
 QLabel#MetaValue {{
     color: {palette.text};
-    font-size: {FONT_PX_MD}px;
+    font-size: {FONT_PX_SM}px;
 }}
 
 QLabel#MetaPath {{
     color: {palette.text_secondary};
-    font-size: {FONT_PX_BASE_SM}px;
+    font-size: {FONT_PX_2XS}px;
 }}
 
 QLabel#PhotoTitle {{
-    font-size: {FONT_PX_XL}px;
-    font-weight: 600;
-    color: {palette.text_strong};
-}}
-
-QLabel#GeoCoords {{
     font-size: {FONT_PX_LG}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
 
-QLabel#GeoCoords[placeholder="true"] {{
+QLabel#PhotoSummary {{
+    color: {palette.muted};
+    font-size: {FONT_PX_2XS}px;
+}}
+
+QLabel#PhotoSummary[error="true"] {{
+    color: {palette.danger};
+}}
+
+QLabel#TagChipName {{
+    color: {palette.text};
+    font-size: {FONT_PX_XS}px;
+}}
+
+QLabel#EmptyHint {{
+    color: {palette.text_secondary};
     font-size: {FONT_PX_MD}px;
+    font-weight: 500;
+}}
+
+QLabel#FilterCount {{
+    background-color: {palette.accent};
+    border-radius: 7px;
+    padding: 0px 4px;
+    color: {palette.accent_text};
+    font-size: {FONT_PX_2XS}px;
+    font-weight: 600;
+}}
+
+QLabel#GeoCoords {{
+    font-size: {FONT_PX_BASE_SM}px;
+    font-weight: 600;
+    color: {palette.text_strong};
+}}
+
+QLabel#GeoCoords[placeholder="true"] {{
+    font-size: {FONT_PX_SM}px;
     font-weight: 400;
     color: {palette.muted};
 }}
 
 QLabel#GeoDms {{
-    font-size: {FONT_PX_XS}px;
+    font-size: {FONT_PX_2XS}px;
     color: {palette.muted};
 }}
 
@@ -1148,7 +1312,7 @@ QLabel#ErrorText {{
 QLabel#Preview {{
     background-color: {palette.preview_bg};
     border: 1px solid {palette.border};
-    border-radius: 10px;
+    border-radius: 8px;
     color: {palette.muted};
 }}
 
