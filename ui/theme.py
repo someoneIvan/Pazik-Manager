@@ -60,17 +60,27 @@ FONT_CANDIDATES = (
 #: comfortable to read at 100% DPI without crowding dense panels.
 UI_FONT_PX = 14
 
-#: Type scale in CSS pixels (ascending). Every QSS font-size is derived from
-#: these so the interface keeps one consistent rhythm.
-FONT_PX_2XS = 11.5   # dense captions, calendar header
+#: Type scale in CSS pixels (ascending). Five steps are enough for a desktop
+#: tool: caption, secondary, body, emphasis and display. Keeping the scale
+#: small is what makes dense panels feel composed instead of generated.
+FONT_PX_2XS = 11     # dense captions, calendar header
 FONT_PX_XS = 12      # badges, status bar, tooltips
-FONT_PX_SM = 12.5    # compact secondary text
+FONT_PX_SM = 12      # compact secondary text
 FONT_PX_BASE_SM = 13  # secondary text
-FONT_PX_MD = 13.5    # standard secondary text
+FONT_PX_MD = 13      # standard secondary text
 FONT_PX_BASE = UI_FONT_PX
-FONT_PX_LG = 14.5    # emphasized values, card headings
-FONT_PX_XL = 15      # photo title, coordinates
-FONT_PX_2XL = 16     # dialog titles, empty state
+FONT_PX_LG = 15      # emphasized values, card headings
+FONT_PX_XL = 16      # photo title, coordinates
+FONT_PX_2XL = 18     # dialog titles, empty state
+
+#: Corner radii. Controls share one value, cards another; using two families
+#: instead of a different radius for every selector keeps the surface language
+#: coherent (and is the main reason the old UI looked "designed by a model").
+RADIUS_SM = 6
+RADIUS_CONTROL = 8
+RADIUS_CARD = 12
+RADIUS_MENU = 12
+RADIUS_DIALOG = 16
 
 # Settings keys under QSettings("Pazik", "PazikManager")
 SETTINGS_ORG = "Pazik"
@@ -81,13 +91,13 @@ _KEY_GLASS_INTENSITY = "appearance/glass_intensity"
 
 DEFAULT_THEME = "dark"
 DEFAULT_GLASS_ENABLED = True
-DEFAULT_GLASS_INTENSITY = 55
+DEFAULT_GLASS_INTENSITY = 72
 
 # Backward-compatible palette constants (dark defaults).
-ACCENT = "#3b82f6"
-TEXT = "#eceef2"
-MUTED = "#828794"
-DANGER = "#f05c5c"
+ACCENT = "#c99a63"
+TEXT = "#e8e6e1"
+MUTED = "#7f7c76"
+DANGER = "#e2796d"
 
 
 @dataclass(frozen=True)
@@ -177,85 +187,85 @@ class ThemePalette:
 DARK_PALETTE = ThemePalette(
     name="dark",
     is_dark=True,
-    window_bg="#131416",
-    canvas_bg="#16171a",
-    sidebar_bg="#1b1c20",
-    panel_bg="#1b1c20",
-    topbar_bg="#191a1e",
-    card_bg="#212328",
-    card_hover="#272a30",
-    input_bg="#23252b",
-    input_focus_bg="#272a31",
-    control_bg="#282b32",
-    control_hover="#323640",
-    control_pressed="#202329",
-    control_disabled_bg="#1f2127",
-    menu_bg="#22242a",
-    viewer_bg="#0e0f11",
-    preview_bg="#111215",
-    placeholder_bg="#23252b",
-    placeholder_stroke="#3d414b",
-    text="#eceef2",
-    text_strong="#ffffff",
-    text_secondary="#b6bbc6",
-    muted="#848996",
-    disabled_text="#585d68",
-    accent="#3b82f6",
-    accent_hover="#5493ff",
-    accent_pressed="#2b6ee0",
-    accent_text="#ffffff",
-    danger="#f05c5c",
-    amber="#e2a854",
-    accent_rgb=(59, 130, 246),
-    ink_rgb=(255, 255, 255),
-    glass_tint_rgb=(36, 40, 48),
-    glass_highlight_rgb=(255, 255, 255),
-    border="rgba(255, 255, 255, 0.08)",
-    border_strong="rgba(255, 255, 255, 0.14)",
-    border_subtle="rgba(255, 255, 255, 0.05)",
-    divider="rgba(255, 255, 255, 0.065)",
+    window_bg="#0f1011",
+    canvas_bg="#131415",
+    sidebar_bg="#141516",
+    panel_bg="#151617",
+    topbar_bg="#121314",
+    card_bg="#1b1c1e",
+    card_hover="#222325",
+    input_bg="#1e1f21",
+    input_focus_bg="#232426",
+    control_bg="#232426",
+    control_hover="#2c2d31",
+    control_pressed="#191a1c",
+    control_disabled_bg="#1a1b1d",
+    menu_bg="#1c1d1f",
+    viewer_bg="#0a0b0c",
+    preview_bg="#17181a",
+    placeholder_bg="#202123",
+    placeholder_stroke="#3a3b3f",
+    text="#e8e6e1",
+    text_strong="#fbfaf7",
+    text_secondary="#b0ada7",
+    muted="#7f7c76",
+    disabled_text="#55534f",
+    accent="#c99a63",
+    accent_hover="#dcae78",
+    accent_pressed="#b0814c",
+    accent_text="#161310",
+    danger="#e2796d",
+    amber="#d6a55f",
+    accent_rgb=(201, 154, 99),
+    ink_rgb=(255, 252, 246),
+    glass_tint_rgb=(40, 37, 33),
+    glass_highlight_rgb=(255, 250, 240),
+    border="rgba(255, 250, 240, 0.075)",
+    border_strong="rgba(255, 250, 240, 0.14)",
+    border_subtle="rgba(255, 250, 240, 0.045)",
+    divider="rgba(255, 250, 240, 0.06)",
 )
 
 LIGHT_PALETTE = ThemePalette(
     name="light",
     is_dark=False,
-    window_bg="#ebedf1",
-    canvas_bg="#f5f6f8",
-    sidebar_bg="#eceef2",
-    panel_bg="#eff0f4",
-    topbar_bg="#f3f4f7",
-    card_bg="#ffffff",
-    card_hover="#f9fafc",
-    input_bg="#ffffff",
+    window_bg="#e7e4de",
+    canvas_bg="#f2f0eb",
+    sidebar_bg="#ebe8e2",
+    panel_bg="#eeece7",
+    topbar_bg="#efede8",
+    card_bg="#fbfaf7",
+    card_hover="#f6f4f0",
+    input_bg="#fffefb",
     input_focus_bg="#ffffff",
-    control_bg="#ffffff",
-    control_hover="#f1f3f7",
-    control_pressed="#e5e8ee",
-    control_disabled_bg="#edf0f4",
-    menu_bg="#fcfcfd",
-    viewer_bg="#e6e8ec",
-    preview_bg="#e8eaef",
-    placeholder_bg="#e4e7ec",
-    placeholder_stroke="#b8bfcc",
-    text="#1b1e24",
-    text_strong="#0f1116",
-    text_secondary="#454b57",
-    muted="#6b7280",
-    disabled_text="#9da3af",
-    accent="#2563eb",
-    accent_hover="#1d54d4",
-    accent_pressed="#1744b0",
-    accent_text="#ffffff",
-    danger="#d93f3f",
-    amber="#c47a18",
-    accent_rgb=(37, 99, 235),
-    ink_rgb=(15, 20, 30),
-    glass_tint_rgb=(255, 255, 255),
+    control_bg="#fffefb",
+    control_hover="#f1eee8",
+    control_pressed="#e6e2db",
+    control_disabled_bg="#ece9e3",
+    menu_bg="#fdfcf9",
+    viewer_bg="#dfdcd5",
+    preview_bg="#e6e3dd",
+    placeholder_bg="#e2dfd8",
+    placeholder_stroke="#b3aea5",
+    text="#221f1b",
+    text_strong="#141210",
+    text_secondary="#4f4a43",
+    muted="#7a746b",
+    disabled_text="#a8a29a",
+    accent="#8a5a2d",
+    accent_hover="#754a22",
+    accent_pressed="#633e1c",
+    accent_text="#fffaf2",
+    danger="#b23f36",
+    amber="#9a6414",
+    accent_rgb=(138, 90, 45),
+    ink_rgb=(40, 34, 26),
+    glass_tint_rgb=(255, 252, 246),
     glass_highlight_rgb=(255, 255, 255),
-    border="rgba(15, 20, 30, 0.09)",
-    border_strong="rgba(15, 20, 30, 0.16)",
-    border_subtle="rgba(15, 20, 30, 0.055)",
-    divider="rgba(15, 20, 30, 0.075)",
+    border="rgba(40, 34, 26, 0.10)",
+    border_strong="rgba(40, 34, 26, 0.18)",
+    border_subtle="rgba(40, 34, 26, 0.06)",
+    divider="rgba(40, 34, 26, 0.08)",
 )
 
 
@@ -306,6 +316,22 @@ def _rgba(rgb: tuple[int, int, int], alpha: float) -> str:
     return f"rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, {a:.3f})"
 
 
+def _hex_rgb(value: str) -> tuple[int, int, int]:
+    color = QColor(value)
+    return color.red(), color.green(), color.blue()
+
+
+def _mix_hex(first: str, second: str, amount: float) -> str:
+    """Blend two hex colours; *amount* is the share of *second* (0..1)."""
+    t = max(0.0, min(1.0, amount))
+    a, b = QColor(first), QColor(second)
+    return "#%02x%02x%02x" % (
+        round(a.red() * (1 - t) + b.red() * t),
+        round(a.green() * (1 - t) + b.green() * t),
+        round(a.blue() * (1 - t) + b.blue() * t),
+    )
+
+
 def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     """Generate the complete QSS for *config* and *palette*.
 
@@ -323,159 +349,94 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
         _UI_ICON_DIR / ("chevron_down_dark.svg" if is_dark else "chevron_down_light.svg")
     )
 
-    # Restrained glass-modulated surfaces (0.0 -> crisp matte, 1.0 -> luminous glass)
-    if is_dark:
-        card_bg = (
-            palette.card_bg
-            if g <= 0.0
-            else (
-                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-                f"stop:0 rgba(255, 255, 255, {0.032 + 0.042 * g:.3f}), "
-                f"stop:1 rgba(255, 255, 255, {0.020 + 0.012 * g:.3f}))"
-            )
+    # Glass-modulated surfaces (0.0 -> crisp matte, 1.0 -> deep frosted glass).
+    # Every colour is derived from the palette: no hard-coded blues or purples.
+    highlight = palette.glass_highlight_rgb
+    ink = palette.ink_rgb
+    input_rgb = _hex_rgb(palette.input_bg)
+    input_focus_rgb = _hex_rgb(palette.input_focus_bg)
+    menu_rgb = _hex_rgb(palette.menu_bg)
+    accent_top = _mix_hex(palette.accent, "#ffffff", 0.14 if is_dark else 0.08)
+    accent_bottom = _mix_hex(palette.accent, "#000000", 0.10 if is_dark else 0.14)
+
+    card_bg = (
+        palette.card_bg
+        if g <= 0.0
+        else (
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            f"stop:0 {_rgba(highlight, (0.055 + 0.050 * g) if is_dark else (0.90 - 0.10 * g))}, "
+            f"stop:1 {_rgba(highlight, (0.025 + 0.020 * g) if is_dark else (0.78 - 0.12 * g))})"
         )
-        card_border = (
-            palette.border
-            if g <= 0.0
-            else f"rgba(255, 255, 255, {0.08 + 0.075 * g:.3f})"
+    )
+    card_border = (
+        palette.border
+        if g <= 0.0
+        else _rgba(ink, (0.080 + 0.070 * g) if is_dark else (0.10 + 0.02 * g))
+    )
+    card_top_border = (
+        palette.border
+        if g <= 0.0
+        else _rgba(highlight, (0.10 + 0.16 * g) if is_dark else (0.78 + 0.18 * g))
+    )
+    primary_bg = (
+        palette.accent
+        if g <= 0.0
+        else (
+            "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            f"stop:0 {accent_top}, stop:1 {accent_bottom})"
         )
-        card_top_border = (
-            palette.border
-            if g <= 0.0
-            else f"rgba(255, 255, 255, {0.08 + 0.14 * g:.3f})"
-        )
-        primary_bg = (
-            palette.accent
-            if g <= 0.0
-            else (
-                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-                f"stop:0 rgba(96, 158, 255, {0.92 + 0.08 * (1 - g):.3f}), "
-                f"stop:0.5 {palette.accent}, "
-                "stop:1 #2b6ee0)"
-            )
-        )
-        primary_border = (
-            "1px solid rgba(255, 255, 255, 0.10)"
-            if g <= 0.0
-            else f"1px solid rgba(255, 255, 255, {0.14 + 0.20 * g:.3f})"
-        )
-        icon_btn_bg = (
-            "rgba(255, 255, 255, 0.045)"
-            if g <= 0.0
-            else (
-                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-                f"stop:0 rgba(255, 255, 255, {0.055 + 0.075 * g:.3f}), "
-                f"stop:1 rgba(255, 255, 255, {0.030 + 0.020 * g:.3f}))"
-            )
-        )
-        icon_btn_border = (
-            palette.border
-            if g <= 0.0
-            else f"rgba(255, 255, 255, {0.09 + 0.10 * g:.3f})"
-        )
-        ghost_hover = f"rgba(255, 255, 255, {0.065 + 0.035 * g:.3f})"
-        ghost_pressed = "rgba(255, 255, 255, 0.04)"
-        menu_bg = (
-            palette.menu_bg
-            if g <= 0.0
-            else f"rgba(32, 35, 42, {0.97 - 0.08 * g:.3f})"
-        )
-        scroll_handle = "rgba(255, 255, 255, 0.14)"
-        scroll_handle_hover = "rgba(255, 255, 255, 0.26)"
-        slider_groove = "rgba(255, 255, 255, 0.12)"
-        slider_handle_bg = "#eef1f6"
-        slider_handle_border = "rgba(0, 0, 0, 0.25)"
-        checkbox_bg = palette.input_bg
-        checkbox_border = "rgba(255, 255, 255, 0.22)"
-        row_hover = "rgba(255, 255, 255, 0.055)"
-        row_selected = _rgba(palette.accent_rgb, 0.24)
-        menu_selected = _rgba(palette.accent_rgb, 0.28)
-        chip_remove_hover_bg = "rgba(240, 92, 92, 0.20)"
-        chip_remove_hover_fg = "#ff8585"
-        search_bg = (
-            palette.input_bg
-            if g <= 0.0
-            else f"rgba(38, 41, 49, {0.92 - 0.16 * g:.3f})"
-        )
-        search_focus_bg = (
-            palette.input_focus_bg
-            if g <= 0.0
-            else f"rgba(44, 48, 58, {0.96 - 0.08 * g:.3f})"
-        )
-    else:
-        card_bg = (
-            palette.card_bg
-            if g <= 0.0
-            else (
-                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-                f"stop:0 rgba(255, 255, 255, {0.98 - 0.14 * g:.3f}), "
-                f"stop:1 rgba(250, 251, 253, {0.94 - 0.16 * g:.3f}))"
-            )
-        )
-        card_border = (
-            palette.border
-            if g <= 0.0
-            else f"rgba(15, 20, 30, {0.09 + 0.03 * g:.3f})"
-        )
-        card_top_border = (
-            palette.border
-            if g <= 0.0
-            else f"rgba(255, 255, 255, {0.75 + 0.20 * g:.3f})"
-        )
-        primary_bg = (
-            palette.accent
-            if g <= 0.0
-            else (
-                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-                "stop:0 #3b76f6, "
-                f"stop:0.55 {palette.accent}, "
-                "stop:1 #1d54d4)"
-            )
-        )
-        primary_border = (
-            "1px solid rgba(15, 20, 30, 0.08)"
-            if g <= 0.0
-            else f"1px solid rgba(255, 255, 255, {0.22 + 0.26 * g:.3f})"
-        )
-        icon_btn_bg = (
-            "rgba(255, 255, 255, 0.72)"
-            if g <= 0.0
-            else (
-                "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-                f"stop:0 rgba(255, 255, 255, {0.82 + 0.14 * g:.3f}), "
-                f"stop:1 rgba(244, 246, 250, {0.74 - 0.08 * g:.3f}))"
-            )
-        )
-        icon_btn_border = (
-            palette.border
-            if g <= 0.0
-            else f"rgba(15, 20, 30, {0.10 + 0.03 * g:.3f})"
-        )
-        ghost_hover = f"rgba(15, 20, 30, {0.055 + 0.02 * g:.3f})"
-        ghost_pressed = "rgba(15, 20, 30, 0.09)"
-        menu_bg = (
-            palette.menu_bg
-            if g <= 0.0
-            else f"rgba(252, 253, 255, {0.97 - 0.08 * g:.3f})"
-        )
-        scroll_handle = "rgba(15, 20, 30, 0.18)"
-        scroll_handle_hover = "rgba(15, 20, 30, 0.32)"
-        slider_groove = "rgba(15, 20, 30, 0.13)"
-        slider_handle_bg = "#ffffff"
-        slider_handle_border = "rgba(15, 20, 30, 0.22)"
-        checkbox_bg = "#ffffff"
-        checkbox_border = "rgba(15, 20, 30, 0.26)"
-        row_hover = "rgba(15, 20, 30, 0.045)"
-        row_selected = _rgba(palette.accent_rgb, 0.14)
-        menu_selected = _rgba(palette.accent_rgb, 0.14)
-        chip_remove_hover_bg = "rgba(217, 63, 63, 0.14)"
-        chip_remove_hover_fg = "#c92a2a"
-        search_bg = (
-            palette.input_bg
-            if g <= 0.0
-            else f"rgba(255, 255, 255, {0.92 - 0.14 * g:.3f})"
-        )
-        search_focus_bg = "#ffffff"
+    )
+    primary_border = (
+        "1px solid transparent"
+        if g <= 0.0
+        else "1px solid "
+        + _rgba(highlight, (0.14 + 0.18 * g) if is_dark else (0.28 + 0.22 * g))
+    )
+    icon_btn_bg = (
+        "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+        f"stop:0 {_rgba(highlight, (0.045 + 0.050 * g) if is_dark else (0.62 + 0.12 * g))}, "
+        f"stop:1 {_rgba(highlight, (0.022 + 0.016 * g) if is_dark else (0.50 - 0.04 * g))})"
+    )
+    icon_btn_border = _rgba(
+        highlight if is_dark else ink,
+        (0.085 + 0.090 * g) if is_dark else (0.10 + 0.03 * g),
+    )
+    ghost_hover = _rgba(
+        highlight if is_dark else ink,
+        (0.060 + 0.040 * g) if is_dark else (0.055 + 0.020 * g),
+    )
+    ghost_pressed = _rgba(
+        highlight if is_dark else ink, 0.040 if is_dark else 0.085
+    )
+    menu_bg = (
+        palette.menu_bg
+        if g <= 0.0
+        else _rgba(menu_rgb, 0.94 if is_dark else 0.96)
+    )
+    scroll_handle = _rgba(highlight if is_dark else ink, 0.14 if is_dark else 0.18)
+    scroll_handle_hover = _rgba(
+        highlight if is_dark else ink, 0.26 if is_dark else 0.32
+    )
+    slider_groove = _rgba(highlight if is_dark else ink, 0.12 if is_dark else 0.13)
+    slider_handle_bg = "#f3f0ea" if is_dark else "#fffefb"
+    slider_handle_border = _rgba(ink if is_dark else ink, 0.25 if is_dark else 0.22)
+    checkbox_bg = palette.input_bg
+    checkbox_border = _rgba(highlight if is_dark else ink, 0.20 if is_dark else 0.24)
+    row_hover = _rgba(highlight if is_dark else ink, 0.050 if is_dark else 0.045)
+    row_selected = _rgba(palette.accent_rgb, 0.22 if is_dark else 0.13)
+    menu_selected = _rgba(palette.accent_rgb, 0.26 if is_dark else 0.14)
+    chip_remove_hover_bg = _rgba(_hex_rgb(palette.danger), 0.18 if is_dark else 0.14)
+    chip_remove_hover_fg = palette.danger
+    search_bg = (
+        palette.input_bg
+        if g <= 0.0
+        else _rgba(input_rgb, 0.86 if is_dark else 0.72)
+    )
+    search_focus_bg = (
+        palette.input_focus_bg
+        if g <= 0.0
+        else _rgba(input_focus_rgb, 0.94 if is_dark else 0.88)
+    )
 
     accent_focus_ring = _rgba(palette.accent_rgb, 0.85)
     accent_hover_soft = _rgba(palette.accent_rgb, 0.14 if is_dark else 0.10)
@@ -514,13 +475,13 @@ QFrame#SettingsCard {{
     background-color: {card_bg};
     border: 1px solid {card_border};
     border-top-color: {card_top_border};
-    border-radius: 10px;
+    border-radius: {RADIUS_CARD}px;
 }}
 
 QFrame#TagChip {{
     background-color: {palette.card_bg};
     border: 1px solid {palette.border};
-    border-radius: 6px;
+    border-radius: 9px;
 }}
 
 QFrame#PanelDivider {{
@@ -577,15 +538,15 @@ QFrame#ToolbarDivider {{
 QMenuBar {{
     background-color: {palette.window_bg};
     color: {palette.text_secondary};
-    padding: 3px 8px;
+    padding: 4px 10px;
     border-bottom: 1px solid {palette.border_subtle};
     font-size: {FONT_PX_MD}px;
 }}
 
 QMenuBar::item {{
     background: transparent;
-    padding: 4px 10px;
-    border-radius: 6px;
+    padding: 5px 11px;
+    border-radius: {RADIUS_SM}px;
 }}
 
 QMenuBar::item:selected,
@@ -597,14 +558,14 @@ QMenuBar::item:pressed {{
 QMenu {{
     background-color: {menu_bg};
     border: 1px solid {palette.border_strong};
-    border-radius: 9px;
-    padding: 5px;
+    border-radius: {RADIUS_MENU}px;
+    padding: 6px;
     color: {palette.text};
 }}
 
 QMenu::item {{
-    padding: 6px 20px 6px 12px;
-    border-radius: 6px;
+    padding: 7px 22px 7px 14px;
+    border-radius: {RADIUS_SM}px;
 }}
 
 QMenu::item:selected {{
@@ -619,7 +580,7 @@ QMenu::item:disabled {{
 QMenu::separator {{
     height: 1px;
     background: {palette.divider};
-    margin: 4px 8px;
+    margin: 5px 8px;
 }}
 
 /* ---- Search / text inputs ------------------------------------------ */
@@ -645,9 +606,10 @@ QLineEdit:focus {{
 QLineEdit#SearchField {{
     background-color: {search_bg};
     border: 1px solid {palette.border};
-    border-radius: 9px;
-    padding: 6px 12px;
+    border-radius: 11px;
+    padding: 7px 14px;
     min-height: 20px;
+    font-size: {FONT_PX_BASE_SM}px;
 }}
 
 QLineEdit#SearchField:hover {{
@@ -1232,26 +1194,26 @@ QGroupBox::title {{
 QLabel#SectionTitle {{
     font-size: {FONT_PX_2XS}px;
     font-weight: 600;
-    letter-spacing: 0.9px;
+    letter-spacing: 0.5px;
     color: {palette.muted};
 }}
 
 QLabel#PanelTitle {{
-    font-size: {FONT_PX_MD}px;
+    font-size: {FONT_PX_BASE}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
 
 QLabel#PanelSectionTitle {{
-    font-size: {FONT_PX_SM}px;
+    font-size: {FONT_PX_BASE_SM}px;
     font-weight: 600;
     color: {palette.text_secondary};
 }}
 
 QLabel#Heading {{
-    font-size: {FONT_PX_BASE_SM}px;
-    font-weight: 700;
-    letter-spacing: 1.2px;
+    font-size: {FONT_PX_LG}px;
+    font-weight: 600;
+    letter-spacing: 0.1px;
     color: {palette.text_strong};
 }}
 
@@ -1277,23 +1239,23 @@ QLabel#MetaKey {{
 
 QLabel#MetaValue {{
     color: {palette.text};
-    font-size: {FONT_PX_SM}px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 QLabel#MetaPath {{
     color: {palette.text_secondary};
-    font-size: {FONT_PX_2XS}px;
+    font-size: {FONT_PX_XS}px;
 }}
 
 QLabel#PhotoTitle {{
-    font-size: {FONT_PX_LG}px;
+    font-size: {FONT_PX_XL}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
 
 QLabel#PhotoSummary {{
     color: {palette.muted};
-    font-size: {FONT_PX_2XS}px;
+    font-size: {FONT_PX_XS}px;
 }}
 
 QLabel#PhotoSummary[error="true"] {{
@@ -1312,10 +1274,10 @@ QLabel#EmptyHint {{
 }}
 
 QLabel#FilterCount {{
-    background-color: {palette.accent};
-    border-radius: 7px;
-    padding: 0px 4px;
-    color: {palette.accent_text};
+    background-color: {_rgba(palette.accent_rgb, 0.16)};
+    border-radius: 8px;
+    padding: 0px 5px;
+    color: {palette.accent};
     font-size: {FONT_PX_2XS}px;
     font-weight: 600;
 }}
