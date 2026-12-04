@@ -328,3 +328,46 @@ def test_about_contains_yandex_terms_link():
     html = about_html()
     assert 'href="https://yandex.ru/legal/maps_termsofuse"' in html
     assert "Условия использования сервиса Яндекс.Карты" in html
+
+
+def test_menu_structure_library_actions_and_panel_toggles(qapp, populated):
+    """The menu bar stays small, legal links live in About, and library actions
+    only light up while a library is selected."""
+    from ui.main_window import MainWindow
+    from ui.theme import ThemeConfig, theme_manager
+
+    window = MainWindow(populated)
+    window.show()
+    qapp.processEvents()
+
+    titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
+    assert titles == ["Файл", "Правка", "Библиотека", "Просмотр", "Теги", "Справка"]
+
+    help_menu = window.menuBar().actions()[-1].menu()
+    help_texts = [action.text() for action in help_menu.actions() if action.text()]
+    assert not any("Яндекс" in text for text in help_texts)
+
+    assert window._rescan_library_action.isEnabled() is False
+    library = populated.list_libraries()[0]
+    window._on_library_selected(library.id)
+    assert window._rescan_library_action.isEnabled() is True
+    window._on_section_selected("all")
+    assert window._rescan_library_action.isEnabled() is False
+
+    assert window.right_panel.isHidden() is False
+    window._inspector_toggle.trigger()
+    assert window.right_panel.isHidden() is True
+    window._inspector_toggle.trigger()
+    assert window.right_panel.isHidden() is False
+
+    manager = theme_manager()
+    original = manager.config
+    try:
+        manager.set_config(ThemeConfig("light", True, 60), persist=False)
+        assert window._light_theme_action.isChecked() is True
+        assert window._dark_theme_action.isChecked() is False
+        manager.set_config(ThemeConfig("dark", True, 60), persist=False)
+        assert window._dark_theme_action.isChecked() is True
+    finally:
+        manager.set_config(original, persist=False)
+    window.close()

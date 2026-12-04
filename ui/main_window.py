@@ -20,7 +20,13 @@ from pathlib import Path
 from typing import Optional
 
 from PyQt6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
-from PyQt6.QtGui import QAction, QDesktopServices, QKeySequence, QShortcut
+from PyQt6.QtGui import (
+    QAction,
+    QActionGroup,
+    QDesktopServices,
+    QKeySequence,
+    QShortcut,
+)
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -77,6 +83,8 @@ def about_html() -> str:
         "Карты: © Яндекс (Tiles API) / © OpenStreetMap contributors.<br>"
         f'<a href="{YANDEX_TERMS_URL}">'
         "Условия использования сервиса Яндекс.Карты</a><br>"
+        f'<a href="{YANDEX_API_TERMS_URL}">'
+        "Условия использования API Яндекс Карт</a><br>"
         "Версия 0.1.0 · MVP"
     )
 
@@ -269,6 +277,7 @@ class MainWindow(QMainWindow):
         right = GlassSurface(role="right_panel")
         right.setObjectName("RightPanel")
         right.setMinimumWidth(320)
+        self.right_panel = right
         right_l = QVBoxLayout(right)
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(0)
@@ -344,6 +353,7 @@ class MainWindow(QMainWindow):
         return host
 
     def _build_menu(self) -> None:
+        # --- File: everything that changes the catalogue on disk ----------
         file_menu = self.menuBar().addMenu("&Файл")
         file_menu.addAction(
             self._action("Добавить папку…", self.add_library, QKeySequence.StandardKey.Open)
@@ -356,13 +366,60 @@ class MainWindow(QMainWindow):
         )
         file_menu.addSeparator()
         file_menu.addAction(
-            self._action("Настройки оформления…", self.open_settings, QKeySequence("Ctrl+,"))
+            self._action("Настройки…", self.open_settings, QKeySequence("Ctrl+,"))
         )
         file_menu.addSeparator()
         file_menu.addAction(
             self._action("Выход", self.close, QKeySequence.StandardKey.Quit)
         )
 
+        # --- Edit: search, filters and the current photo ------------------
+        edit_menu = self.menuBar().addMenu("&Правка")
+        edit_menu.addAction(
+            self._action("Найти…", self._focus_search, QKeySequence.StandardKey.Find)
+        )
+        edit_menu.addAction(
+            self._action("Сбросить фильтры", self._reset_filters, QKeySequence("Ctrl+Shift+R"))
+        )
+        edit_menu.addSeparator()
+        edit_menu.addAction(
+            self._action(
+                "Копировать путь",
+                self._copy_current_path,
+                QKeySequence("Ctrl+Shift+C"),
+            )
+        )
+        edit_menu.addAction(
+            self._action(
+                "Назначить теги…",
+                self._assign_tags_current,
+                QKeySequence("Ctrl+Shift+T"),
+            )
+        )
+
+        # --- Library: actions that used to hide in the sidebar context menu
+        library_menu = self.menuBar().addMenu("&Библиотека")
+        self._rescan_library_action = self._action(
+            "Пересканировать выделенную",
+            self._rescan_current_library,
+            QKeySequence("Ctrl+F5"),
+        )
+        self._open_library_action = self._action(
+            "Открыть папку библиотеки", self._open_current_library
+        )
+        self._relocate_library_action = self._action(
+            "Указать новую папку…", self._relocate_current_library
+        )
+        library_menu.addAction(self._rescan_library_action)
+        library_menu.addAction(self._open_library_action)
+        library_menu.addAction(self._relocate_library_action)
+        library_menu.addSeparator()
+        self._remove_library_action = self._action(
+            "Убрать из библиотеки…", self._remove_current_library
+        )
+        library_menu.addAction(self._remove_library_action)
+
+        # --- View: navigation, zoom, chrome ---------------------------------
         view_menu = self.menuBar().addMenu("&Просмотр")
         view_menu.addAction(
             self._action("Открыть фотографию", self._open_current, QKeySequence("Return"))
@@ -370,44 +427,64 @@ class MainWindow(QMainWindow):
         view_menu.addAction(
             self._action("Полноэкранный режим", self.toggle_fullscreen, QKeySequence("F11"))
         )
-        view_menu.addAction(
-            self._action("Найти", self._focus_search, QKeySequence.StandardKey.Find)
-        )
         view_menu.addSeparator()
+
+        zoom_menu = view_menu.addMenu("Размер миниатюр")
+        zoom_menu.addAction(
+            self._action("Крупнее", self._zoom_in, QKeySequence("Ctrl+="))
+        )
+        zoom_menu.addAction(
+            self._action("Мельче", self._zoom_out, QKeySequence("Ctrl+-"))
+        )
+        zoom_menu.addAction(
+            self._action("Сбросить", self._reset_zoom, QKeySequence("Ctrl+0"))
+        )
+
         view_menu.addAction(
             self._action("Карта фотографий", self._show_map_section, QKeySequence("Ctrl+M"))
         )
         view_menu.addSeparator()
-        view_menu.addAction(
-            self._action("Переключить тёмную/светлую тему", self.toggle_theme)
-        )
-        view_menu.addAction(
-            self._action("Настройки оформления…", self.open_settings)
-        )
 
+        self._sidebar_toggle = self._action("Левая панель", self.sidebar.setVisible)
+        self._sidebar_toggle.setCheckable(True)
+        self._sidebar_toggle.setChecked(True)
+        view_menu.addAction(self._sidebar_toggle)
+
+        self._inspector_toggle = self._action("Правая панель", self.right_panel.setVisible)
+        self._inspector_toggle.setCheckable(True)
+        self._inspector_toggle.setChecked(True)
+        view_menu.addAction(self._inspector_toggle)
+        view_menu.addSeparator()
+
+        theme_menu = view_menu.addMenu("Тема оформления")
+        theme_group = QActionGroup(self)
+        theme_group.setExclusive(True)
+        self._dark_theme_action = QAction("Тёмная", self)
+        self._light_theme_action = QAction("Светлая", self)
+        for action, key in (
+            (self._dark_theme_action, "dark"),
+            (self._light_theme_action, "light"),
+        ):
+            action.setData(key)
+            action.setCheckable(True)
+            action.triggered.connect(self._on_theme_action)
+            theme_group.addAction(action)
+            theme_menu.addAction(action)
+        self._refresh_theme_actions()
+
+        # --- Tags -----------------------------------------------------------
         tags_menu = self.menuBar().addMenu("&Теги")
         tags_menu.addAction(
             self._action("Менеджер тегов…", self.open_tag_manager, QKeySequence("Ctrl+T"))
         )
-        tags_menu.addAction(
-            self._action("Назначить теги…", self._assign_tags_current, QKeySequence("Ctrl+Shift+T"))
-        )
 
+        # --- Help: legal links live in the About dialog, not in the menu ----
         help_menu = self.menuBar().addMenu("&Справка")
         help_menu.addAction(self._action("ExifTool…", self._show_exiftool_info))
-        help_menu.addAction(
-            self._action(
-                "Условия использования сервиса Яндекс.Карты",
-                self._open_yandex_terms,
-            )
-        )
-        help_menu.addAction(
-            self._action(
-                "Условия использования API Яндекс Карт",
-                self._open_yandex_api_terms,
-            )
-        )
+        help_menu.addSeparator()
         help_menu.addAction(self._action("О программе", self._about))
+
+        self._update_library_actions()
 
     def _action(self, text: str, slot, shortcut=None) -> QAction:
         action = QAction(text, self)
@@ -415,6 +492,69 @@ class MainWindow(QMainWindow):
             action.setShortcut(QKeySequence(shortcut))
         action.triggered.connect(slot)
         return action
+
+    def _set_theme(self, theme_name: str) -> None:
+        theme_manager().set_theme(theme_name)
+
+    def _on_theme_action(self) -> None:
+        action = self.sender()
+        if isinstance(action, QAction):
+            name = action.data()
+            if name in ("dark", "light"):
+                self._set_theme(str(name))
+
+    def _refresh_theme_actions(self) -> None:
+        is_dark = theme_manager().config.is_dark
+        self._dark_theme_action.setChecked(is_dark)
+        self._light_theme_action.setChecked(not is_dark)
+
+    def _update_library_actions(self) -> None:
+        """Library menu items only make sense for a selected library."""
+        has_library = self._library_id is not None
+        for action in (
+            self._rescan_library_action,
+            self._open_library_action,
+            self._relocate_library_action,
+            self._remove_library_action,
+        ):
+            action.setEnabled(has_library)
+
+    def _rescan_current_library(self) -> None:
+        if self._library_id is not None:
+            self.rescan_library(self._library_id)
+
+    def _open_current_library(self) -> None:
+        if self._library_id is not None:
+            self.open_library(self._library_id)
+
+    def _relocate_current_library(self) -> None:
+        if self._library_id is not None:
+            self.relocate_library(self._library_id)
+
+    def _remove_current_library(self) -> None:
+        if self._library_id is not None:
+            self.remove_library(self._library_id)
+
+    def _reset_filters(self) -> None:
+        self.filters.reset()
+
+    def _copy_current_path(self) -> None:
+        photo_id = self.gallery.selected_photo_id()
+        if photo_id is not None:
+            self._on_gallery_context_action(ACTION_COPY_PATH, photo_id)
+
+    def _zoom_in(self) -> None:
+        self.zoom_slider.setValue(
+            min(self.zoom_slider.maximum(), self.zoom_slider.value() + 20)
+        )
+
+    def _zoom_out(self) -> None:
+        self.zoom_slider.setValue(
+            max(self.zoom_slider.minimum(), self.zoom_slider.value() - 20)
+        )
+
+    def _reset_zoom(self) -> None:
+        self.zoom_slider.setValue(_ZOOM_DEFAULT)
 
     def _build_shortcuts(self) -> None:
         escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -457,6 +597,7 @@ class MainWindow(QMainWindow):
             if not icon.isNull():
                 self.setWindowIcon(icon)
         apply_win11_window_chrome(self, config.is_dark, config.effective_glass)
+        self._refresh_theme_actions()
         self.top_bar.invalidate_backdrop()
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
@@ -622,12 +763,6 @@ class MainWindow(QMainWindow):
 
     def _about(self) -> None:
         QMessageBox.about(self, "О Pazik Manager", about_html())
-
-    def _open_yandex_terms(self) -> None:
-        QDesktopServices.openUrl(QUrl(YANDEX_TERMS_URL))
-
-    def _open_yandex_api_terms(self) -> None:
-        QDesktopServices.openUrl(QUrl(YANDEX_API_TERMS_URL))
 
     def _show_exiftool_info(self) -> None:
         from core import exiftool
@@ -839,18 +974,21 @@ class MainWindow(QMainWindow):
         self._library_id = library_id
         self._tag_id = None
         self._section = ""
+        self._update_library_actions()
         self._schedule_refresh()
 
     def _on_tag_selected(self, tag_id: int) -> None:
         self._tag_id = tag_id
         self._library_id = None
         self._section = ""
+        self._update_library_actions()
         self._schedule_refresh()
 
     def _on_section_selected(self, section: str) -> None:
         self._section = section
         self._library_id = None
         self._tag_id = None
+        self._update_library_actions()
         self._schedule_refresh()
 
     def _on_search_changed(self, text: str) -> None:
