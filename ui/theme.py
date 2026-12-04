@@ -136,7 +136,7 @@ class ThemePalette:
     name: str
     is_dark: bool
 
-    # Base surfaces (neutral grey tones around photographs to preserve colour accuracy)
+    # Base surfaces (warm neutral tones around photographs to preserve colour accuracy)
     window_bg: str
     canvas_bg: str
     sidebar_bg: str
@@ -442,7 +442,7 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     accent_pressed_soft = _rgba(palette.accent_rgb, 0.24 if is_dark else 0.18)
 
     return f"""
-/* Pazik Manager — macOS × Windows 11 Fluent ({palette.name}, glass={int(round(g * 100))}%) */
+/* Pazik Manager — warm editorial glass ({palette.name}, glass={int(round(g * 100))}%) */
 
 QWidget {{
     background-color: transparent;
