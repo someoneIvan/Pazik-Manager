@@ -83,9 +83,9 @@ def apply_win11_window_chrome(
 
         # Subtle themed window border (COLORREF is 0x00BBGGRR)
         if is_dark:
-            border_color = c_int(0x003A3530 if glass_strength > 0.25 else 0x002B2826)
+            border_color = c_int(0x002A2F30 if glass_strength > 0.25 else 0x00262A2B)
         else:
-            border_color = c_int(0x00D8D4D0)
+            border_color = c_int(0x00CBD4D8)
         dwmapi.DwmSetWindowAttribute(
             hwnd, _DWMWA_BORDER_COLOR, byref(border_color), sizeof(border_color)
         )

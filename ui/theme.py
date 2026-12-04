@@ -1174,7 +1174,7 @@ QCheckBox#FilterToggle::indicator:checked {{
 QGroupBox {{
     background-color: {card_bg};
     border: 1px solid {palette.border};
-    border-radius: 10px;
+    border-radius: {RADIUS_CARD}px;
     margin-top: 16px;
     padding: 12px 10px 8px 10px;
 }}
@@ -1212,7 +1212,6 @@ QLabel#PanelSectionTitle {{
 QLabel#Heading {{
     font-size: {FONT_PX_LG}px;
     font-weight: 600;
-    letter-spacing: 0.1px;
     color: {palette.text_strong};
 }}
 
@@ -1412,8 +1411,8 @@ QToolTip {{
     background-color: {palette.menu_bg};
     color: {palette.text};
     border: 1px solid {palette.border_strong};
-    border-radius: 7px;
-    padding: 5px 9px;
+    border-radius: {RADIUS_CONTROL}px;
+    padding: 6px 10px;
     font-size: {FONT_PX_BASE_SM}px;
 }}
 """
