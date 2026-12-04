@@ -362,6 +362,11 @@ def test_viewer_zoom_slider_and_fullscreen(qapp, populated):
     assert not viewer.grab().isNull()
     assert not viewer.footer.grab().isNull()
 
+    viewer._hide_overlay()
+    assert viewer.footer.isHidden()
+    viewer._show_overlay()
+    assert viewer.footer.isHidden() is False
+
     viewer._toggle_fullscreen()
     qapp.processEvents()
     assert not viewer.isFullScreen()

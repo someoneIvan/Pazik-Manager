@@ -155,16 +155,26 @@ class ZoomView(QGraphicsView):
     # -- quality -----------------------------------------------------------
     def _rebuild_mipmap(self) -> None:
         """Pre-scale the source smoothly so the final view downscale is mild."""
-        self._mipmap = None
-        self._mipmap_threshold = 0.0
         if self._source is None or self._scale <= 0.0:
+            self._mipmap = None
+            self._mipmap_threshold = 0.0
             return
         dpr = self.devicePixelRatioF() or 1.0
         target_w = self._source.width() * self._scale * dpr * 2.0
         # Near native size the original is already the best source.
         if target_w >= self._source.width() * 0.9:
+            self._mipmap = None
+            self._mipmap_threshold = 0.0
             return
         target_w = max(320.0, target_w)
+        # Reuse an existing mipmap while it still has enough pixels for the
+        # new fit; this keeps window resizing smooth for very large photos.
+        if (
+            self._mipmap is not None
+            and self._mipmap.width() >= target_w * 0.75
+        ):
+            self._mipmap_threshold = self._scale * 2.0
+            return
         target_h = target_w * self._source.height() / self._source.width()
         mipmap = self._source.scaled(
             int(round(target_w)),
@@ -173,6 +183,8 @@ class ZoomView(QGraphicsView):
             Qt.TransformationMode.SmoothTransformation,
         )
         if mipmap.isNull() or mipmap.width() >= self._source.width():
+            self._mipmap = None
+            self._mipmap_threshold = 0.0
             return
         self._mipmap = mipmap
         # Switch back to the full-resolution source once the display catches
