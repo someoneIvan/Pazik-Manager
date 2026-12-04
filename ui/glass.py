@@ -118,7 +118,7 @@ def _blur_pixmap_fast(source: QPixmap, passes: int = 2) -> QPixmap:
 
 
 class GlassSurface(QWidget):
-    """Chrome panel supporting Matte (0%) to restrained Liquid Glass (100%).
+    """Chrome panel supporting Matte (0%) to deep Liquid Glass (100%).
 
     Roles:
         - ``"topbar"``      — top toolbar with optional optical backdrop bleed

@@ -187,20 +187,20 @@ class ThemePalette:
 DARK_PALETTE = ThemePalette(
     name="dark",
     is_dark=True,
-    window_bg="#0f1011",
-    canvas_bg="#131415",
-    sidebar_bg="#141516",
-    panel_bg="#151617",
-    topbar_bg="#121314",
-    card_bg="#1b1c1e",
-    card_hover="#222325",
-    input_bg="#1e1f21",
-    input_focus_bg="#232426",
-    control_bg="#232426",
-    control_hover="#2c2d31",
-    control_pressed="#191a1c",
-    control_disabled_bg="#1a1b1d",
-    menu_bg="#1c1d1f",
+    window_bg="#0e0f10",
+    canvas_bg="#111213",
+    sidebar_bg="#17181a",
+    panel_bg="#18191b",
+    topbar_bg="#151617",
+    card_bg="#1c1d1f",
+    card_hover="#242527",
+    input_bg="#1f2022",
+    input_focus_bg="#252628",
+    control_bg="#242527",
+    control_hover="#2d2e32",
+    control_pressed="#1a1b1d",
+    control_disabled_bg="#1b1c1e",
+    menu_bg="#1f2022",
     viewer_bg="#0a0b0c",
     preview_bg="#17181a",
     placeholder_bg="#202123",
@@ -229,20 +229,20 @@ DARK_PALETTE = ThemePalette(
 LIGHT_PALETTE = ThemePalette(
     name="light",
     is_dark=False,
-    window_bg="#e7e4de",
-    canvas_bg="#f2f0eb",
-    sidebar_bg="#ebe8e2",
-    panel_bg="#eeece7",
-    topbar_bg="#efede8",
-    card_bg="#fbfaf7",
-    card_hover="#f6f4f0",
+    window_bg="#e4e0d8",
+    canvas_bg="#ebe8e0",
+    sidebar_bg="#f0ece4",
+    panel_bg="#f2eee6",
+    topbar_bg="#f3efe7",
+    card_bg="#fcfaf6",
+    card_hover="#f7f4ee",
     input_bg="#fffefb",
     input_focus_bg="#ffffff",
     control_bg="#fffefb",
-    control_hover="#f1eee8",
-    control_pressed="#e6e2db",
-    control_disabled_bg="#ece9e3",
-    menu_bg="#fdfcf9",
+    control_hover="#f2eee7",
+    control_pressed="#e7e2d9",
+    control_disabled_bg="#ede9e1",
+    menu_bg="#fdfbf7",
     viewer_bg="#dfdcd5",
     preview_bg="#e6e3dd",
     placeholder_bg="#e2dfd8",
@@ -467,7 +467,7 @@ QInputDialog {{
     background-color: {palette.canvas_bg};
 }}
 
-/* ---- Cards (structured Fluent surfaces, restrained glass sheen) ----- */
+/* ---- Cards (frosted surfaces with a soft glass sheen) --------------- */
 QFrame#InfoCard,
 QFrame#FilterCard,
 QFrame#SettingsCard {{
@@ -1597,9 +1597,9 @@ def _draw_app_glyph(painter: QPainter, size: int, dark: bool) -> None:
     painter.scale(size / 512.0, size / 512.0)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-    background = QColor("#14161a") if dark else QColor("#eef1f6")
-    accent = QColor("#4f8cff")
-    paper = QColor("#ffffff") if dark else QColor("#1b1e24")
+    background = QColor("#141414") if dark else QColor("#f2efe8")
+    accent = QColor("#c99a63")
+    paper = QColor("#fbfaf7") if dark else QColor("#1b1a18")
 
     tile = QPainterPath()
     tile.addRoundedRect(28, 28, 456, 456, 104, 104)

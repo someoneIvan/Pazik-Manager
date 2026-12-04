@@ -148,7 +148,7 @@ class MainWindow(QMainWindow):
         self.sidebar.relocate_library_requested.connect(self.relocate_library)
         self.sidebar.remove_library_requested.connect(self.remove_library)
 
-        # --- top bar (restrained Liquid Glass chrome) ---------------------
+        # --- top bar (Liquid Glass chrome) --------------------------------
         self.top_bar = GlassSurface(role="topbar")
         self.top_bar.setObjectName("TopBar")
         top_h = QHBoxLayout(self.top_bar)

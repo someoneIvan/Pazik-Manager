@@ -25,8 +25,6 @@ _SIZE = 64
 _GRID = 24.0
 _STROKE = 1.75
 
-AMBER = "#e2a854"
-
 
 def _resolve(color: Optional[str], role: str) -> str:
     if color is not None:

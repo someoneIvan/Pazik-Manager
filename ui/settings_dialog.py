@@ -114,7 +114,7 @@ class ToggleSwitch(QAbstractButton):
         thumb = QRectF(cx, cy, thumb_d, thumb_d)
 
         painter.setPen(Qt.PenStyle.NoPen)
-        thumb_col = QColor("#ffffff") if (self.isChecked() or palette.is_dark) else QColor("#ffffff")
+        thumb_col = QColor("#ffffff")
         if not self.isChecked() and not palette.is_dark:
             painter.setPen(QPen(QColor(15, 20, 30, 36), 1.0))
         painter.setBrush(thumb_col)
@@ -212,12 +212,12 @@ class _ThemeCard(QAbstractButton):
         painter.setBrush(QColor(prev.accent))
         painter.drawRoundedRect(QRectF(top_rect.right() - 22, top_rect.top() + 4, 16, 8), 3.5, 3.5)
 
-        # Photo thumbnails grid in miniature
+        # Photo thumbnails grid in miniature (muted earth tones, no rainbow)
         grid_left = mock.left() + sb_w + 7
         grid_top = mock.top() + 23
         tile_colors = (
-            ("#4f6d8c", "#7c6a58", "#50786c"),
-            ("#6d5c7a", "#8a6d52", "#4b6982"),
+            ("#8b6b4f", "#5f6f5a", "#7b5b4a"),
+            ("#4f6373", "#8a7a55", "#6a5b4c"),
         )
         tile_w = (mock.width() - sb_w - 26) / 3.0
         tile_h = 19.0
@@ -269,7 +269,7 @@ class _ThemeCard(QAbstractButton):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(active_pal.accent))
             painter.drawEllipse(ind_r)
-            check_pen = QPen(QColor("#ffffff"), 1.8)
+            check_pen = QPen(QColor(active_pal.accent_text), 1.8)
             check_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             check_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
             painter.setPen(check_pen)
@@ -324,7 +324,7 @@ class _GlassPreviewBanner(QWidget):
         painter.fillRect(rect, QColor(palette.canvas_bg))
 
         # Photo strip peeking from under the glass bar (simulates gallery scroll)
-        photo_colors = ("#4b749f", "#b67e56", "#4e8a72", "#8e658f", "#5b7d9e")
+        photo_colors = ("#8a6a4c", "#5f7568", "#7a5b4d", "#4f6678", "#8a7a55")
         n = len(photo_colors)
         gap = 7.0
         tile_w = (rect.width() - gap * (n + 1)) / n
@@ -348,42 +348,54 @@ class _GlassPreviewBanner(QWidget):
         bar = QRectF(rect.left(), rect.top(), rect.width(), 36.0)
         base = QColor(palette.topbar_bg)
         if g > 0.0:
-            # Translucency is deliberately obvious here so the slider reads
-            # clearly; the real window is more restrained (see ui/glass.py).
-            alpha = int(round(255 - (105 if palette.is_dark else 90) * g))
+            # The slider preview exaggerates the effect slightly so its
+            # direction is obvious; the window itself uses the same material.
+            alpha = int(round(255 - (135 if palette.is_dark else 115) * g))
             base.setAlpha(alpha)
         painter.fillRect(bar, base)
 
         if g > 0.0:
+            highlight = palette.glass_highlight_rgb
             # Colour bleed from the photo strip below, as if blurred by glass
             wash = QLinearGradient(bar.left(), 0.0, bar.right(), 0.0)
             for idx, hex_col in enumerate(photo_colors):
                 wash.setColorAt((idx + 0.5) / n, QColor(hex_col))
             painter.save()
             painter.setClipRect(bar)
-            painter.setOpacity(0.26 * g)
+            painter.setOpacity(0.30 * g)
             painter.fillRect(bar, wash)
             painter.restore()
 
             # Soft vertical glass veil
             veil = QLinearGradient(bar.topLeft(), bar.bottomLeft())
             if palette.is_dark:
-                veil.setColorAt(0.0, QColor(255, 255, 255, int(round(36 * g))))
-                veil.setColorAt(0.5, QColor(200, 222, 255, int(round(12 * g))))
-                veil.setColorAt(1.0, QColor(0, 0, 0, int(round(16 * g))))
+                veil.setColorAt(0.0, QColor(*highlight, int(round(44 * g))))
+                veil.setColorAt(0.5, QColor(*highlight, int(round(14 * g))))
+                veil.setColorAt(1.0, QColor(0, 0, 0, int(round(20 * g))))
             else:
-                veil.setColorAt(0.0, QColor(255, 255, 255, int(round(160 * g))))
-                veil.setColorAt(1.0, QColor(232, 239, 250, int(round(45 * g))))
+                veil.setColorAt(0.0, QColor(*highlight, int(round(205 * g))))
+                veil.setColorAt(0.55, QColor(*highlight, int(round(110 * g))))
+                veil.setColorAt(1.0, QColor(*palette.glass_tint_rgb, int(round(40 * g))))
             painter.fillRect(bar, veil)
 
             # Specular highlight bloom
-            bloom = QRadialGradient(QPointF(bar.left() + bar.width() * 0.25, bar.top() - 8), bar.width() * 0.45)
-            bloom.setColorAt(0.0, QColor(255, 255, 255, int(round((34 if palette.is_dark else 135) * g))))
-            bloom.setColorAt(1.0, QColor(255, 255, 255, 0))
+            bloom = QRadialGradient(
+                QPointF(bar.left() + bar.width() * 0.22, bar.top() - 8),
+                bar.width() * 0.55,
+            )
+            bloom.setColorAt(
+                0.0, QColor(*highlight, int(round((44 if palette.is_dark else 165) * g)))
+            )
+            bloom.setColorAt(1.0, QColor(*highlight, 0))
             painter.fillRect(bar, bloom)
 
             # Top glass rim
-            painter.setPen(QPen(QColor(255, 255, 255, int(round((70 if palette.is_dark else 210) * g))), 1.0))
+            painter.setPen(
+                QPen(
+                    QColor(*highlight, int(round((82 if palette.is_dark else 230) * g))),
+                    1.0,
+                )
+            )
             painter.drawLine(QPointF(bar.left(), bar.top() + 0.5), QPointF(bar.right(), bar.top() + 0.5))
 
         # Divider below bar
@@ -490,7 +502,8 @@ class SettingsDialog(QDialog):
         glass_title.setFont(glass_title_font)
         glass_titles.addWidget(glass_title)
         glass_desc = QLabel(
-            "Лёгкая полупрозрачность и блики на панелях — фотографии остаются чёткими."
+            "Глубокое размытие, тёплый оттенок и мягкие блики на панелях — "
+            "фотографии остаются чёткими."
         )
         glass_desc.setObjectName("Muted")
         glass_desc.setWordWrap(True)

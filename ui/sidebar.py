@@ -179,7 +179,7 @@ class Sidebar(GlassSurface):
         header = QHBoxLayout()
         header.setContentsMargins(2, 1, 0, 1)
         header.setSpacing(2)
-        title = QLabel("PAZIK")
+        title = QLabel("Pazik")
         title.setObjectName("Heading")
         header.addWidget(title)
         header.addStretch(1)

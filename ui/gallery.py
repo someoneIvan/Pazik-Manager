@@ -229,17 +229,17 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         card_path = QPainterPath()
         card_path.addRoundedRect(cell, 10.0, 10.0)
         if selected:
-            fill_a = 48 if pal.is_dark else 26
+            fill_a = 38 if pal.is_dark else 24
             painter.fillPath(card_path, QColor(ar, ag, ab, fill_a))
             if glass > 0.0:
                 sheen = QLinearGradient(cell.topLeft(), cell.bottomLeft())
                 sheen.setColorAt(
                     0.0,
-                    QColor(255, 255, 255, int(round((24 if pal.is_dark else 90) * glass))),
+                    QColor(255, 255, 255, int(round((18 if pal.is_dark else 70) * glass))),
                 )
                 sheen.setColorAt(0.45, QColor(255, 255, 255, 0))
                 painter.fillPath(card_path, sheen)
-            painter.setPen(QPen(QColor(ar, ag, ab, 175 if pal.is_dark else 160), 1.5))
+            painter.setPen(QPen(QColor(ar, ag, ab, 150 if pal.is_dark else 140), 1.5))
             painter.drawPath(card_path)
         elif hovered:
             painter.fillPath(
