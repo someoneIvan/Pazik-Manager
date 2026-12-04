@@ -330,6 +330,64 @@ def test_about_contains_yandex_terms_link():
     assert "Условия использования сервиса Яндекс.Карты" in html
 
 
+def test_viewer_zoom_slider_and_fullscreen(qapp, populated):
+    """The viewer offers a smooth zoom slider and a framed fullscreen mode."""
+    from core.catalog import PhotoQuery
+    from ui.viewer import ImageViewer, _scale_to_slider
+
+    photos = populated.search(PhotoQuery())
+    viewer = ImageViewer(photos, 0)
+    viewer.show()
+    qapp.processEvents()
+
+    viewer.view.fit_to_window()
+    assert 0 < viewer.view.zoom_percent() <= 100
+
+    viewer.zoom_slider.setValue(_scale_to_slider(2.0))
+    assert abs(viewer.view.scale_factor() - 2.0) < 0.02
+
+    viewer.view.actual_size()
+    assert viewer.view.zoom_percent() == 100
+
+    viewer.view.fit_to_window()
+    viewer._toggle_fullscreen()
+    qapp.processEvents()
+    assert viewer.isFullScreen()
+    assert viewer.header.isHidden()
+    assert viewer._footer_floating
+    assert viewer.footer.parent() is viewer
+    assert viewer.view.is_presentation()
+
+    # Painting exercises the matte/frame code path.
+    assert not viewer.grab().isNull()
+    assert not viewer.footer.grab().isNull()
+
+    viewer._toggle_fullscreen()
+    qapp.processEvents()
+    assert not viewer.isFullScreen()
+    assert viewer.header.isHidden() is False
+    assert not viewer._footer_floating
+    assert viewer.view.is_presentation() is False
+    viewer.close()
+
+
+def test_viewer_escape_leaves_fullscreen_before_closing(qapp, populated):
+    from core.catalog import PhotoQuery
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+    viewer._toggle_fullscreen()
+    qapp.processEvents()
+    assert viewer.isFullScreen()
+
+    viewer._on_escape()
+    assert not viewer.isFullScreen()
+    assert viewer.isVisible()
+    viewer.close()
+
+
 def test_menu_structure_library_actions_and_panel_toggles(qapp, populated):
     """The menu bar stays small, legal links live in About, and library actions
     only light up while a library is selected."""
