@@ -696,7 +696,9 @@ class PhotoInfo(QWidget):
         """Size the frame to the image itself, with smooth rounded corners."""
         if self._source_pixmap is None:
             return
-        avail_w = max(120, self.width() - 24)
+        # PhotoInfo's root layout keeps 14 px margins on both sides; using the
+        # full widget width here made landscape images overflow by a few pixels.
+        avail_w = max(120, self.width() - 28)
         scaled = self._source_pixmap.scaled(
             avail_w,
             _PREVIEW_MAX_HEIGHT,
