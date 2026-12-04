@@ -9,10 +9,12 @@ from typing import Optional
 
 from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import (
+    QColor,
     QImage,
     QImageReader,
     QPainter,
     QPainterPath,
+    QPen,
     QPixmap,
 )
 from PyQt6.QtWidgets import (
@@ -38,8 +40,8 @@ from .map_widget import MapWidget, load_last_view, save_last_view
 from .tag_editor import TagAssignDialog
 from .theme import ThemeConfig, ThemePalette, theme_manager
 
-_PREVIEW_MIN_HEIGHT = 96
-_PREVIEW_MAX_HEIGHT = 164
+_PREVIEW_MIN_HEIGHT = 110
+_PREVIEW_MAX_HEIGHT = 188
 #: Longest edge (px) the full preview is decoded at, to bound memory use.
 _PREVIEW_MAX_EDGE = 2048
 
@@ -53,10 +55,16 @@ def _round_pixmap(source: QPixmap, radius: float = 7.0) -> QPixmap:
     painter = QPainter(rounded)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    frame = QRectF(0.5, 0.5, source.width() - 1.0, source.height() - 1.0)
     path = QPainterPath()
-    path.addRoundedRect(QRectF(0, 0, source.width(), source.height()), radius, radius)
+    path.addRoundedRect(frame, radius, radius)
     painter.setClipPath(path)
     painter.drawPixmap(0, 0, source)
+    painter.setClipping(False)
+    border = QColor(theme_manager().palette.border_strong)
+    painter.setPen(QPen(border, 1.0))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawPath(path)
     painter.end()
     return rounded
 
@@ -196,8 +204,8 @@ class PhotoInfo(QWidget):
         self._geo_photo_id: Optional[int] = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 9, 12, 10)
-        root.setSpacing(7)
+        root.setContentsMargins(14, 11, 14, 12)
+        root.setSpacing(10)
 
         # --- compact header: filename + file actions ----------------------
         self.header_widget = QWidget()
@@ -287,7 +295,7 @@ class PhotoInfo(QWidget):
         details = QWidget()
         details_layout = QVBoxLayout(details)
         details_layout.setContentsMargins(0, 1, 0, 0)
-        details_layout.setSpacing(9)
+        details_layout.setSpacing(10)
         # Keep the scroll widget at least as tall as its contents; otherwise
         # QScrollArea squeezes the sections when the viewport is short.
         details_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)

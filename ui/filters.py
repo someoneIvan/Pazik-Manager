@@ -9,7 +9,6 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -30,9 +29,10 @@ _DEFAULT_FROM = QDate(1990, 1, 1)
 class FilterPanel(QWidget):
     """Collects filter criteria and emits :attr:`changed` when they change.
 
-    The layout is deliberately flat: a title row, then three compact form rows.
-    It replaces the previous stack of rounded cards so the inspector above the
-    photo information stays out of the way and leaves more room for metadata.
+    The inspector is a single vertical rhythm: a header, a stacked date block
+    and a camera block. Labels sit above their fields instead of stealing a
+    narrow fixed column, which is what made the old two-column grid feel
+    cramped at the 300 px panel width.
     """
 
     changed = pyqtSignal()
@@ -44,8 +44,8 @@ class FilterPanel(QWidget):
         self._palette = theme_manager().palette
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(12, 9, 12, 10)
-        root.setSpacing(7)
+        root.setContentsMargins(14, 11, 14, 12)
+        root.setSpacing(9)
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
@@ -66,7 +66,7 @@ class FilterPanel(QWidget):
 
         self.reset_btn = QPushButton()
         self.reset_btn.setObjectName("PanelIconButton")
-        self.reset_btn.setFixedSize(24, 24)
+        self.reset_btn.setFixedSize(26, 26)
         self.reset_btn.setIconSize(QSize(14, 14))
         self.reset_btn.setToolTip("Сбросить фильтры")
         self.reset_btn.setAccessibleName("Сбросить фильтры")
@@ -77,8 +77,8 @@ class FilterPanel(QWidget):
 
         self.collapse_btn = QPushButton()
         self.collapse_btn.setObjectName("PanelIconButton")
-        self.collapse_btn.setFixedSize(24, 24)
-        self.collapse_btn.setIconSize(QSize(14, 14))
+        self.collapse_btn.setFixedSize(26, 26)
+        self.collapse_btn.setIconSize(QSize(15, 15))
         self.collapse_btn.setToolTip("Свернуть фильтры")
         self.collapse_btn.setAccessibleName("Свернуть фильтры")
         self.collapse_btn.setCheckable(True)
@@ -89,66 +89,59 @@ class FilterPanel(QWidget):
 
         self._content = QWidget()
         self._content.setObjectName("FilterContent")
-        grid = QGridLayout(self._content)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(5)
-        grid.setColumnStretch(1, 1)
+        content = QVBoxLayout(self._content)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(6)
 
-        date_label = QLabel("Дата")
-        date_label.setObjectName("MetaKey")
-        date_label.setFixedWidth(46)
-        date_label.setAlignment(
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-        )
-        grid.addWidget(date_label, 0, 0, 2, 1)
+        date_caption = QLabel("Дата съёмки")
+        date_caption.setObjectName("PanelSectionTitle")
+        content.addWidget(date_caption)
 
-        from_row = QHBoxLayout()
-        from_row.setContentsMargins(0, 0, 0, 0)
-        from_row.setSpacing(5)
-        self.enable_from = QCheckBox("С")
+        self.enable_from = QCheckBox("с")
         self.enable_from.setObjectName("FilterToggle")
         self.enable_from.setToolTip("Ограничить снизу")
-        self.enable_from.setFixedWidth(30)
+        self.enable_from.setFixedWidth(34)
         self.enable_from.toggled.connect(self._on_from_toggled)
         self.date_from = self._make_date_edit("Нижняя граница даты съёмки")
-        from_row.addWidget(self.enable_from)
-        from_row.addWidget(self.date_from, 1)
-        grid.addLayout(from_row, 0, 1)
+        content.addLayout(self._date_row(self.enable_from, self.date_from))
 
-        to_row = QHBoxLayout()
-        to_row.setContentsMargins(0, 0, 0, 0)
-        to_row.setSpacing(5)
-        self.enable_to = QCheckBox("По")
+        self.enable_to = QCheckBox("по")
         self.enable_to.setObjectName("FilterToggle")
         self.enable_to.setToolTip("Ограничить сверху")
-        self.enable_to.setFixedWidth(30)
+        self.enable_to.setFixedWidth(34)
         self.enable_to.toggled.connect(self._on_to_toggled)
         self.date_to = self._make_date_edit("Верхняя граница даты съёмки")
-        to_row.addWidget(self.enable_to)
-        to_row.addWidget(self.date_to, 1)
-        grid.addLayout(to_row, 1, 1)
+        content.addLayout(self._date_row(self.enable_to, self.date_to))
 
-        camera_label = QLabel("Камера")
-        camera_label.setObjectName("MetaKey")
-        camera_label.setFixedWidth(46)
-        grid.addWidget(camera_label, 2, 0)
+        camera_caption = QLabel("Камера")
+        camera_caption.setObjectName("PanelSectionTitle")
+        content.addSpacing(2)
+        content.addWidget(camera_caption)
 
         self.camera = QComboBox()
         self.camera.setObjectName("FilterCombo")
-        self.camera.setFixedHeight(28)
+        self.camera.setFixedHeight(30)
         self.camera.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self.camera.addItem("Любая", None)
         self.camera.currentIndexChanged.connect(self._emit)
-        grid.addWidget(self.camera, 2, 1)
+        content.addWidget(self.camera)
 
         root.addWidget(self._content)
 
         self._refresh_icons(theme_manager().palette)
         theme_manager().changed.connect(self._on_theme_changed)
         self._update_state()
+
+    @staticmethod
+    def _date_row(toggle: QCheckBox, date_edit: QDateEdit) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.addWidget(toggle, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addWidget(date_edit, 1)
+        return row
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
         self.reset_btn.setIcon(icons.refresh_icon(palette.muted))
@@ -182,8 +175,8 @@ class FilterPanel(QWidget):
         edit.setDisplayFormat("dd.MM.yyyy")
         edit.setDateRange(_MIN_DATE, QDate(2999, 12, 31))
         edit.setSpecialValueText("—")
-        edit.setFixedHeight(28)
-        edit.setMinimumWidth(86)
+        edit.setFixedHeight(30)
+        edit.setMinimumWidth(100)
         edit.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )

@@ -144,8 +144,8 @@ class MainWindow(QMainWindow):
         self.top_bar = GlassSurface(role="topbar")
         self.top_bar.setObjectName("TopBar")
         top_h = QHBoxLayout(self.top_bar)
-        top_h.setContentsMargins(14, 8, 14, 8)
-        top_h.setSpacing(8)
+        top_h.setContentsMargins(16, 10, 16, 10)
+        top_h.setSpacing(9)
 
         self.search = QLineEdit()
         self.search.setObjectName("SearchField")
@@ -177,7 +177,7 @@ class MainWindow(QMainWindow):
         self.zoom_slider.setRange(120, 340)
         self.zoom_slider.setSingleStep(10)
         self.zoom_slider.setPageStep(40)
-        self.zoom_slider.setFixedWidth(104)
+        self.zoom_slider.setFixedWidth(110)
         self.zoom_slider.setToolTip("Размер миниатюр")
         try:
             saved_zoom = int(self.settings.value("gallery/icon_size", _ZOOM_DEFAULT))
@@ -197,7 +197,7 @@ class MainWindow(QMainWindow):
         self.rescan_btn = QPushButton()
         self.rescan_btn.setObjectName("IconButton")
         self.rescan_btn.setIconSize(QSize(16, 16))
-        self.rescan_btn.setFixedSize(34, 34)
+        self.rescan_btn.setFixedSize(36, 36)
         self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
         self.rescan_btn.setAccessibleName("Обновить библиотеки")
         self.rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -207,6 +207,7 @@ class MainWindow(QMainWindow):
         self.add_btn = QPushButton("Добавить папку")
         self.add_btn.setObjectName("Primary")
         self.add_btn.setIconSize(QSize(15, 15))
+        self.add_btn.setFixedHeight(36)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(self.add_library)
         top_h.addWidget(self.add_btn)
@@ -214,7 +215,7 @@ class MainWindow(QMainWindow):
         self.settings_btn = QPushButton()
         self.settings_btn.setObjectName("IconButton")
         self.settings_btn.setIconSize(QSize(16, 16))
-        self.settings_btn.setFixedSize(34, 34)
+        self.settings_btn.setFixedSize(36, 36)
         self.settings_btn.setToolTip("Настройки оформления (Ctrl+,)")
         self.settings_btn.setAccessibleName("Настройки оформления")
         self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -224,7 +225,7 @@ class MainWindow(QMainWindow):
         self.fullscreen_btn = QPushButton()
         self.fullscreen_btn.setObjectName("IconButton")
         self.fullscreen_btn.setIconSize(QSize(16, 16))
-        self.fullscreen_btn.setFixedSize(34, 34)
+        self.fullscreen_btn.setFixedSize(36, 36)
         self.fullscreen_btn.setToolTip("Полноэкранный режим (F11)")
         self.fullscreen_btn.setAccessibleName("Полноэкранный режим")
         self.fullscreen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -267,7 +268,7 @@ class MainWindow(QMainWindow):
 
         right = GlassSurface(role="right_panel")
         right.setObjectName("RightPanel")
-        right.setMinimumWidth(300)
+        right.setMinimumWidth(320)
         right_l = QVBoxLayout(right)
         right_l.setContentsMargins(0, 0, 0, 0)
         right_l.setSpacing(0)
@@ -305,7 +306,7 @@ class MainWindow(QMainWindow):
         main_splitter.setStretchFactor(0, 0)
         main_splitter.setStretchFactor(1, 1)
         main_splitter.setStretchFactor(2, 0)
-        main_splitter.setSizes([258, 792, 310])
+        main_splitter.setSizes([252, 770, 338])
         main_splitter.setChildrenCollapsible(False)
         self.setCentralWidget(main_splitter)
 
@@ -330,11 +331,17 @@ class MainWindow(QMainWindow):
         return div
 
     @staticmethod
-    def _panel_divider() -> QFrame:
+    def _panel_divider() -> QWidget:
+        """Inset hairline: the line never touches the panel edges."""
+        host = QWidget()
+        host.setFixedHeight(1)
+        row = QHBoxLayout(host)
+        row.setContentsMargins(14, 0, 14, 0)
+        row.setSpacing(0)
         div = QFrame()
         div.setObjectName("PanelDivider")
-        div.setFixedHeight(1)
-        return div
+        row.addWidget(div)
+        return host
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("&Файл")

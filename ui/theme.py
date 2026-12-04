@@ -983,11 +983,11 @@ QComboBox:disabled {{
 /* Tight single-line inputs used by the compact right-hand filter block. */
 QDateEdit#FilterDate,
 QComboBox#FilterCombo {{
-    background-color: {palette.input_bg};
-    border: 1px solid {palette.border_subtle};
-    border-radius: 6px;
-    padding: 2px 6px;
-    font-size: {FONT_PX_XS}px;
+    background-color: {search_bg};
+    border: 1px solid {palette.border};
+    border-radius: {RADIUS_CONTROL}px;
+    padding: 3px 9px;
+    font-size: {FONT_PX_MD}px;
     color: {palette.text};
 }}
 
@@ -1153,14 +1153,14 @@ QCheckBox::indicator:disabled {{
 }}
 
 QCheckBox#FilterToggle {{
-    spacing: 4px;
+    spacing: 5px;
     color: {palette.muted};
-    font-size: {FONT_PX_XS}px;
+    font-size: {FONT_PX_MD}px;
 }}
 
 QCheckBox#FilterToggle::indicator {{
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     border-radius: 4px;
 }}
 
@@ -1310,9 +1310,8 @@ QLabel#ErrorText {{
 }}
 
 QLabel#Preview {{
-    background-color: {palette.preview_bg};
-    border: 1px solid {palette.border};
-    border-radius: 8px;
+    background: transparent;
+    border: none;
     color: {palette.muted};
 }}
 
