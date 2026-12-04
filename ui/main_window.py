@@ -324,7 +324,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Готово")
         self.progress = QProgressBar()
         self.progress.setMaximumWidth(200)
-        self.progress.setFormat("%v / %m")
+        self.progress.setFormat("")
         self.progress.setVisible(False)
         self.statusBar().addPermanentWidget(self.progress)
         self.count_label = QLabel()

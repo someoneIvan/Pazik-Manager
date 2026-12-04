@@ -343,7 +343,11 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     is_dark = palette.is_dark
 
     font_stack = ", ".join(f'"{name}"' for name in FONT_CANDIDATES[:-1]) + ", sans-serif"
-    check_svg = _qss_url(_UI_ICON_DIR / "check.svg")
+    # White check on the light theme's deep brass; dark check on the dark
+    # theme's lighter brass, so the mark never disappears into the accent.
+    check_svg = _qss_url(
+        _UI_ICON_DIR / ("check_dark.svg" if is_dark else "check.svg")
+    )
     chevron_svg = _qss_url(
         _UI_ICON_DIR / ("chevron_down_dark.svg" if is_dark else "chevron_down_light.svg")
     )
@@ -478,7 +482,7 @@ QFrame#SettingsCard {{
 }}
 
 QFrame#TagChip {{
-    background-color: {palette.card_bg};
+    background-color: {card_bg};
     border: 1px solid {palette.border};
     border-radius: 9px;
 }}
@@ -1359,17 +1363,17 @@ QSplitter::handle:vertical {{
 QProgressBar {{
     background-color: {slider_groove};
     border: none;
-    border-radius: 5px;
+    border-radius: 4px;
     text-align: center;
-    color: {palette.text};
+    color: {palette.accent_text};
     font-size: {FONT_PX_2XS}px;
-    min-height: 14px;
-    max-height: 18px;
+    min-height: 6px;
+    max-height: 8px;
 }}
 
 QProgressBar::chunk {{
     background-color: {palette.accent};
-    border-radius: 5px;
+    border-radius: 4px;
 }}
 
 /* ---- Slider (Fluent/macOS refined) ---------------------------------- */
