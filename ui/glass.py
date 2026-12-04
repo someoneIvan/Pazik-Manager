@@ -133,6 +133,7 @@ class GlassSurface(QWidget):
         self._backdrop_source: Optional[QWidget] = None
         self._backdrop_cache: Optional[QPixmap] = None
         self._backdrop_dirty = True
+        self._corner_radius = 0.0
 
         self._backdrop_timer = QTimer(self)
         self._backdrop_timer.setSingleShot(True)
@@ -154,6 +155,14 @@ class GlassSurface(QWidget):
         """Bind a widget whose top edge gently refracts into this glass bar."""
         self._backdrop_source = source
         self.invalidate_backdrop()
+
+    def set_corner_radius(self, radius: float) -> None:
+        """Round the surface (used by the floating fullscreen control bar)."""
+        radius = max(0.0, float(radius))
+        if radius == self._corner_radius:
+            return
+        self._corner_radius = radius
+        self.update()
 
     def invalidate_backdrop(self, *_args) -> None:
         """Schedule a lightweight refresh of the blurred optical backdrop."""
@@ -220,6 +229,14 @@ class GlassSurface(QWidget):
         if w <= 0 or h <= 0:
             painter.end()
             return
+
+        radius = self._corner_radius
+        rounded = radius > 0.0
+        rounded_path: Optional[QPainterPath] = None
+        if rounded:
+            rounded_path = QPainterPath()
+            rounded_path.addRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), radius, radius)
+            painter.setClipPath(rounded_path)
 
         # 1. Base neutral surface
         base = self._base_color(palette)
@@ -293,8 +310,9 @@ class GlassSurface(QWidget):
                 shadow.setColorAt(1.0, QColor(0, 0, 0, int(round(30 * g))))
                 painter.fillRect(QRectF(0.0, h - 6.0, w, 6.0), shadow)
             elif self._role == "viewer_footer":
-                painter.setPen(QPen(QColor(*highlight_rgb, rim_alpha), 1.5))
-                painter.drawLine(QPointF(0.0, 1.5), QPointF(w, 1.5))
+                if not rounded:
+                    painter.setPen(QPen(QColor(*highlight_rgb, rim_alpha), 1.5))
+                    painter.drawLine(QPointF(0.0, 1.5), QPointF(w, 1.5))
             else:
                 edge_x = w - 1.0 if self._role == "sidebar" else 1.0
                 painter.setPen(QPen(QColor(*highlight_rgb, rim_alpha), 1.0))
@@ -305,12 +323,21 @@ class GlassSurface(QWidget):
                 painter.drawLine(QPointF(inner_x, 0.0), QPointF(inner_x, h))
 
 
-        # 3. Crisp 1px Fluent structural hairline divider
+        # 3. Crisp 1px structural hairline divider, or a rounded glass rim for
+        #    the floating fullscreen control bar.
         border_col = QColor(
             *palette.ink_rgb, 18 if palette.is_dark else 20
         )
         painter.setPen(QPen(border_col, 1.0))
-        if self._role == "sidebar":
+        if rounded and rounded_path is not None:
+            painter.setClipping(False)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            rim_col = QColor(
+                *palette.ink_rgb, 70 if palette.is_dark else 58
+            )
+            painter.setPen(QPen(rim_col, 1.0))
+            painter.drawPath(rounded_path)
+        elif self._role == "sidebar":
             painter.drawLine(QPointF(w - 0.5, 0.0), QPointF(w - 0.5, h))
         elif self._role == "right_panel":
             painter.drawLine(QPointF(0.5, 0.0), QPointF(0.5, h))
