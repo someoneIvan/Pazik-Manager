@@ -1,9 +1,9 @@
 """Liquid Glass surfaces, optical top-bar refraction and Windows 11 DWM chrome.
 
-The effect is intentionally measured: even at 100% intensity, surfaces stay
-legible and colour-neutral so photographs remain the visual focus.  When
-disabled (0%), panels render as clean matte Fluent/macOS surfaces with zero
-specular sheen or blur cost.
+Surfaces use a pronounced Apple-style frosted material: a warm pigment tint,
+two specular layers and a visible refracting rim.  Photographs stay untouched
+because the effect lives on chrome only; at 0% the panels fall back to clean
+matte surfaces with zero paint cost.
 """
 
 from __future__ import annotations
@@ -184,11 +184,11 @@ class GlassSurface(QWidget):
             self._backdrop_cache = None
             self.update()
             return
-        sample_h = min(src.height(), max(90, self.height() * 2))
+        sample_h = min(src.height(), max(120, self.height() * 3))
         sample_rect = QRect(0, 0, src.width(), sample_h)
         try:
             grabbed = src.grab(sample_rect)
-            self._backdrop_cache = _blur_pixmap_fast(grabbed, passes=2)
+            self._backdrop_cache = _blur_pixmap_fast(grabbed, passes=3)
         except Exception:  # pragma: no cover - defensive
             self._backdrop_cache = None
         self.update()
@@ -225,79 +225,85 @@ class GlassSurface(QWidget):
         base = self._base_color(palette)
         painter.fillRect(rect, base)
 
-        # 2. Optional restrained Liquid Glass layers
+        # 2. Liquid Glass layers — Apple-style frosted material: a warm tinted
+        #    veil, a wide specular bloom, a bright top rim and a soft inner
+        #    shadow that gives the surface physical thickness.
         if g > 0.0:
-            # 2a. Optical colour bleed from gallery under the top bar (very subtle)
+            is_bar = self._role in ("topbar", "viewer_header", "viewer_footer")
+            tint_rgb = palette.glass_tint_rgb
+            highlight_rgb = palette.glass_highlight_rgb
+
+            # 2a. Optical colour bleed from the gallery under the top bar.
             if (
                 self._role == "topbar"
                 and self._backdrop_cache is not None
                 and not self._backdrop_cache.isNull()
             ):
                 painter.save()
-                bleed_opacity = (0.13 if palette.is_dark else 0.10) * g
-                painter.setOpacity(bleed_opacity)
+                painter.setOpacity((0.30 if palette.is_dark else 0.22) * g)
                 painter.drawPixmap(rect, self._backdrop_cache)
                 painter.restore()
 
-            # 2b. Soft vertical glass veil & depth gradient
-            is_bar = self._role in ("topbar", "viewer_header", "viewer_footer")
-            scale = 1.0 if is_bar else 0.68
+            # 2b. Frosted tint: a whisper of warm pigment so the glass never
+            #     looks like flat grey plastic.
+            tint_alpha = int(round((26 if palette.is_dark else 34) * g))
+            painter.fillRect(rect, QColor(*tint_rgb, tint_alpha))
 
+            # 2c. Vertical veil: bright at the top edge, gently shaded below.
+            scale = 1.0 if is_bar else 0.80
             veil = QLinearGradient(0.0, 0.0, 0.0, h)
             if palette.is_dark:
-                top_alpha = int(round((22 * g) * scale))
-                mid_alpha = int(round((6 * g) * scale))
-                bot_alpha = int(round((10 * g) * scale))
-                veil.setColorAt(0.0, QColor(255, 255, 255, top_alpha))
-                veil.setColorAt(0.42, QColor(215, 228, 255, mid_alpha))
-                veil.setColorAt(1.0, QColor(0, 0, 0, bot_alpha))
+                veil.setColorAt(0.0, QColor(*highlight_rgb, int(round(52 * g * scale))))
+                veil.setColorAt(0.34, QColor(*highlight_rgb, int(round(16 * g * scale))))
+                veil.setColorAt(1.0, QColor(0, 0, 0, int(round(22 * g * scale))))
             else:
-                top_alpha = int(round((145 * g) * scale))
-                mid_alpha = int(round((70 * g) * scale))
-                bot_alpha = int(round((24 * g) * scale))
-                veil.setColorAt(0.0, QColor(255, 255, 255, top_alpha))
-                veil.setColorAt(0.55, QColor(246, 249, 255, mid_alpha))
-                veil.setColorAt(1.0, QColor(225, 232, 245, bot_alpha))
+                veil.setColorAt(0.0, QColor(*highlight_rgb, int(round(200 * g * scale))))
+                veil.setColorAt(0.48, QColor(*highlight_rgb, int(round(112 * g * scale))))
+                veil.setColorAt(1.0, QColor(120, 104, 84, int(round(28 * g * scale))))
             painter.fillRect(rect, veil)
 
-            # 2c. Gentle specular bloom (top-left lens reflection on bars)
-            if is_bar:
-                bloom = QRadialGradient(
-                    QPointF(w * 0.22, -h * 0.35), max(w * 0.52, 220.0)
-                )
-                if palette.is_dark:
-                    bloom.setColorAt(0.0, QColor(180, 210, 255, int(round(20 * g))))
-                    bloom.setColorAt(0.55, QColor(255, 255, 255, int(round(6 * g))))
-                    bloom.setColorAt(1.0, QColor(255, 255, 255, 0))
-                else:
-                    bloom.setColorAt(0.0, QColor(255, 255, 255, int(round(120 * g))))
-                    bloom.setColorAt(0.6, QColor(225, 237, 255, int(round(40 * g))))
-                    bloom.setColorAt(1.0, QColor(255, 255, 255, 0))
-                painter.fillRect(rect, bloom)
+            # 2d. Broad specular bloom, as if a soft light sits above-left.
+            bloom_radius = max(w * 0.62, 260.0)
+            bloom = QRadialGradient(
+                QPointF(w * 0.20, -h * 0.55), bloom_radius
+            )
+            if palette.is_dark:
+                bloom.setColorAt(0.0, QColor(*highlight_rgb, int(round(34 * g))))
+                bloom.setColorAt(0.55, QColor(*highlight_rgb, int(round(10 * g))))
+            else:
+                bloom.setColorAt(0.0, QColor(*highlight_rgb, int(round(165 * g))))
+                bloom.setColorAt(0.55, QColor(*highlight_rgb, int(round(55 * g))))
+            bloom.setColorAt(1.0, QColor(*highlight_rgb, 0))
+            painter.fillRect(rect, bloom)
 
-            # 2d. Prismatic 1px inner highlight edge (physical glass thickness)
+            # 2e. Thickness: a bright refracting rim plus an inner shadow.
+            rim_alpha = int(round((66 if palette.is_dark else 225) * g))
+            rim_mid = int(round((28 if palette.is_dark else 130) * g))
             if self._role in ("topbar", "viewer_header"):
                 rim = QLinearGradient(0.0, 0.0, w, 0.0)
-                hi_a = int(round((54 if palette.is_dark else 200) * g))
-                mid_a = int(round((22 if palette.is_dark else 110) * g))
-                rim.setColorAt(0.0, QColor(255, 255, 255, mid_a))
-                rim.setColorAt(0.28, QColor(255, 255, 255, hi_a))
-                rim.setColorAt(0.78, QColor(255, 255, 255, mid_a))
-                rim.setColorAt(1.0, QColor(255, 255, 255, hi_a // 2))
-                painter.setPen(QPen(rim, 1.0))
-                painter.drawLine(QPointF(0.0, 0.5), QPointF(w, 0.5))
+                rim.setColorAt(0.0, QColor(*highlight_rgb, rim_mid))
+                rim.setColorAt(0.26, QColor(*highlight_rgb, rim_alpha))
+                rim.setColorAt(0.72, QColor(*highlight_rgb, rim_mid))
+                rim.setColorAt(1.0, QColor(*highlight_rgb, rim_alpha // 2))
+                painter.setPen(QPen(rim, 1.5))
+                painter.drawLine(QPointF(0.0, 0.75), QPointF(w, 0.75))
+                # soft shadow where the bar meets the gallery
+                shadow = QLinearGradient(0.0, h - 6.0, 0.0, h)
+                shadow.setColorAt(0.0, QColor(0, 0, 0, 0))
+                shadow.setColorAt(1.0, QColor(0, 0, 0, int(round(30 * g))))
+                painter.fillRect(QRectF(0.0, h - 6.0, w, 6.0), shadow)
             elif self._role == "viewer_footer":
-                rim_a = int(round((44 if palette.is_dark else 180) * g))
-                painter.setPen(QPen(QColor(255, 255, 255, rim_a), 1.0))
+                painter.setPen(QPen(QColor(*highlight_rgb, rim_alpha), 1.5))
                 painter.drawLine(QPointF(0.0, 1.5), QPointF(w, 1.5))
-            elif self._role == "sidebar":
-                rim_a = int(round((24 if palette.is_dark else 145) * g))
-                painter.setPen(QPen(QColor(255, 255, 255, rim_a), 1.0))
-                painter.drawLine(QPointF(w - 1.5, 0.0), QPointF(w - 1.5, h))
-            elif self._role == "right_panel":
-                rim_a = int(round((24 if palette.is_dark else 145) * g))
-                painter.setPen(QPen(QColor(255, 255, 255, rim_a), 1.0))
-                painter.drawLine(QPointF(1.5, 0.0), QPointF(1.5, h))
+            else:
+                edge_x = w - 1.0 if self._role == "sidebar" else 1.0
+                painter.setPen(QPen(QColor(*highlight_rgb, rim_alpha), 1.0))
+                painter.drawLine(QPointF(edge_x, 0.0), QPointF(edge_x, h))
+                # inner dark line = depth of the glass slab
+                inner_x = edge_x - 2.0 if self._role == "sidebar" else edge_x + 2.0
+                painter.setPen(QPen(QColor(0, 0, 0, int(round(34 * g))), 1.0))
+                painter.drawLine(QPointF(inner_x, 0.0), QPointF(inner_x, h))
+
 
         # 3. Crisp 1px Fluent structural hairline divider
         border_col = QColor(

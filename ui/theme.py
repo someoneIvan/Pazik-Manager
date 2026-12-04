@@ -335,10 +335,9 @@ def _mix_hex(first: str, second: str, amount: float) -> str:
 def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     """Generate the complete QSS for *config* and *palette*.
 
-    Liquid Glass is intentionally restrained: even at 100% intensity only
-    chrome surfaces, subtle cards and primary/icon controls gain specular
-    sheen and translucency; inputs, gallery items and metadata text stay crisp
-    and neutral for photography work.
+    Glass is applied generously to chrome, menus, buttons and card surfaces:
+    translucent fills, wide specular highlights and a warm pigment tint.  Only
+    the gallery itself stays strictly matte so photographs keep their colour.
     """
     g = config.effective_glass
     is_dark = palette.is_dark
