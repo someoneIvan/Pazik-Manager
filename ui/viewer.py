@@ -122,6 +122,8 @@ class ZoomView(QGraphicsView):
         self._mipmap = None
         self._mipmap_threshold = 0.0
         if pixmap.isNull():
+            self._scale = 1.0
+            self.fit_mode = True
             self._emit_zoom()
             self.viewport().update()
             return
