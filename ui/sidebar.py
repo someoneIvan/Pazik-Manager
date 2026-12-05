@@ -49,7 +49,6 @@ CATEGORY_ROLE = Qt.ItemDataRole.UserRole + 2
 class _SidebarItemDelegate(QStyledItemDelegate):
     """Flat, compact selection treatment for the navigation tree.
 
-    The previous pill used the liquid-glass gradient and an accent indicator.
     A restrained tinted row plus a short accent bar reads as navigation rather
     than a decorative card and stays legible in both themes.
     """
@@ -277,7 +276,7 @@ class Sidebar(GlassSurface):
 
     def _on_palette_changed(self, _config: ThemeConfig, _palette: ThemePalette) -> None:
         if _palette is self._palette:
-            # Glass intensity changed: colours did not, only repaint.
+            # Same palette object: only a repaint is needed.
             self.tree.viewport().update()
             return
         self._palette = _palette

@@ -99,7 +99,7 @@ class TagAssignDialog(QDialog):
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
         cfg = theme_manager().config
-        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
+        apply_win11_window_chrome(self, cfg.is_dark)
 
     # -- content -----------------------------------------------------------
     def _rebuild(self, preserve: Optional[set[int]] = None) -> None:
@@ -244,7 +244,7 @@ class TagManagerDialog(QDialog):
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
         cfg = theme_manager().config
-        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
+        apply_win11_window_chrome(self, cfg.is_dark)
 
     # -- data --------------------------------------------------------------
     def reload(self) -> None:

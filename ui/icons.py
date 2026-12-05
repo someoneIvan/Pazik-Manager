@@ -508,29 +508,6 @@ def moon_icon(color: Optional[str] = None) -> QIcon:
 
 
 @lru_cache(maxsize=None)
-def _glass_cached(color: str) -> QIcon:
-    def draw(p: QPainter) -> None:
-        drop = QPainterPath()
-        drop.moveTo(12.0, 3.2)
-        drop.cubicTo(12.0, 3.2, 18.5, 10.0, 18.5, 14.3)
-        drop.cubicTo(18.5, 18.0, 15.6, 20.8, 12.0, 20.8)
-        drop.cubicTo(8.4, 20.8, 5.5, 18.0, 5.5, 14.3)
-        drop.cubicTo(5.5, 10.0, 12.0, 3.2, 12.0, 3.2)
-        drop.closeSubpath()
-        p.drawPath(drop)
-        glint = QPainterPath()
-        glint.moveTo(9.2, 14.0)
-        glint.quadTo(9.4, 16.6, 11.4, 17.4)
-        p.drawPath(glint)
-
-    return _render(draw, color)
-
-
-def glass_icon(color: Optional[str] = None) -> QIcon:
-    return _glass_cached(_resolve(color, "accent"))
-
-
-@lru_cache(maxsize=None)
 def _chevron_left_cached(color: str) -> QIcon:
     def draw(p: QPainter) -> None:
         path = QPainterPath()

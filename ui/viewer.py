@@ -334,7 +334,7 @@ class ZoomView(QGraphicsView):
 
             rim = QColor(
                 *(
-                    palette.glass_highlight_rgb
+                    palette.highlight_rgb
                     if palette.is_dark
                     else palette.ink_rgb
                 ),
@@ -344,7 +344,7 @@ class ZoomView(QGraphicsView):
             painter.drawRoundedRect(matte_rect, 6.0, 6.0)
 
         base = (
-            palette.glass_highlight_rgb
+            palette.highlight_rgb
             if palette.is_dark
             else palette.ink_rgb
         )
@@ -561,12 +561,12 @@ class ImageViewer(QDialog):
     def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
         self._refresh_icons(palette)
         self.view.viewport().update()
-        apply_win11_window_chrome(self, config.is_dark, config.effective_glass)
+        apply_win11_window_chrome(self, config.is_dark)
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
         cfg = theme_manager().config
-        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
+        apply_win11_window_chrome(self, cfg.is_dark)
 
     # -- zoom controls -----------------------------------------------------
     def _on_view_zoomed(self, _percent: int) -> None:

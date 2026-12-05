@@ -285,8 +285,8 @@ def test_theme_change_after_window_close_is_safe(qapp, tmp_path):
     manager = theme_manager()
     original = manager.config
     try:
-        manager.set_config(ThemeConfig("light", False, 0), persist=False)
-        manager.set_config(ThemeConfig("dark", False, 0), persist=False)
+        manager.set_config(ThemeConfig("light"), persist=False)
+        manager.set_config(ThemeConfig("dark"), persist=False)
     finally:
         manager.set_config(original, persist=False)
 

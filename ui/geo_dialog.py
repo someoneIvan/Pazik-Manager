@@ -133,7 +133,7 @@ class GeoTagDialog(QDialog):
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
         cfg = theme_manager().config
-        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
+        apply_win11_window_chrome(self, cfg.is_dark)
 
     # -- results -----------------------------------------------------------
     def coordinates(self) -> Optional[tuple[float, float]]:

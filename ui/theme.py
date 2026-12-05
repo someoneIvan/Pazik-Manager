@@ -1,10 +1,9 @@
-"""Theme system: typography, light/dark palettes, Liquid Glass QSS and settings.
+"""Theme system: typography, light/dark palettes, QSS and settings.
 
 Keeps backward-compatible module-level exports (``ACCENT``, ``TEXT``, ``MUTED``,
 ``DANGER``, ``ui_font``, ``font_family``, ``load_stylesheet``, ``app_icon``,
 ``accent_color``, ``IconProvider``) while providing a live ``ThemeManager`` that
-switches between Dark / Light themes and adjusts the Liquid Glass intensity in
-real time.
+switches between Dark / Light themes in real time.
 """
 
 from __future__ import annotations
@@ -86,12 +85,8 @@ RADIUS_DIALOG = 16
 SETTINGS_ORG = "Pazik"
 SETTINGS_APP = "PazikManager"
 _KEY_THEME = "appearance/theme"
-_KEY_GLASS_ENABLED = "appearance/glass_enabled"
-_KEY_GLASS_INTENSITY = "appearance/glass_intensity"
 
 DEFAULT_THEME = "dark"
-DEFAULT_GLASS_ENABLED = True
-DEFAULT_GLASS_INTENSITY = 72
 
 # Backward-compatible palette constants (dark defaults).
 ACCENT = "#c99a63"
@@ -105,28 +100,14 @@ class ThemeConfig:
     """User-configurable appearance settings."""
 
     theme: str = DEFAULT_THEME  # "dark" | "light"
-    glass_enabled: bool = DEFAULT_GLASS_ENABLED
-    glass_intensity: int = DEFAULT_GLASS_INTENSITY  # 0..100
 
     @property
     def is_dark(self) -> bool:
         return self.theme != "light"
 
-    @property
-    def effective_glass(self) -> float:
-        """Normalized Liquid Glass strength in ``[0.0, 1.0]``."""
-        if not self.glass_enabled:
-            return 0.0
-        return max(0.0, min(1.0, self.glass_intensity / 100.0))
-
     def clamped(self) -> "ThemeConfig":
         name = "light" if self.theme == "light" else "dark"
-        intensity = max(0, min(100, int(self.glass_intensity)))
-        return ThemeConfig(
-            theme=name,
-            glass_enabled=bool(self.glass_enabled),
-            glass_intensity=intensity,
-        )
+        return ThemeConfig(theme=name)
 
 
 @dataclass(frozen=True)
@@ -174,8 +155,7 @@ class ThemePalette:
     # RGBA helpers (r, g, b tuples for programmatic alpha blending)
     accent_rgb: tuple[int, int, int]
     ink_rgb: tuple[int, int, int]
-    glass_tint_rgb: tuple[int, int, int]
-    glass_highlight_rgb: tuple[int, int, int]
+    highlight_rgb: tuple[int, int, int]
 
     # Hairline borders
     border: str
@@ -218,8 +198,7 @@ DARK_PALETTE = ThemePalette(
     amber="#d6a55f",
     accent_rgb=(201, 154, 99),
     ink_rgb=(255, 252, 246),
-    glass_tint_rgb=(40, 37, 33),
-    glass_highlight_rgb=(255, 250, 240),
+    highlight_rgb=(255, 250, 240),
     border="rgba(255, 250, 240, 0.075)",
     border_strong="rgba(255, 250, 240, 0.14)",
     border_subtle="rgba(255, 250, 240, 0.045)",
@@ -260,8 +239,7 @@ LIGHT_PALETTE = ThemePalette(
     amber="#9a6414",
     accent_rgb=(138, 90, 45),
     ink_rgb=(40, 34, 26),
-    glass_tint_rgb=(255, 252, 246),
-    glass_highlight_rgb=(255, 255, 255),
+    highlight_rgb=(255, 255, 255),
     border="rgba(40, 34, 26, 0.10)",
     border_strong="rgba(40, 34, 26, 0.18)",
     border_subtle="rgba(40, 34, 26, 0.06)",
@@ -321,25 +299,12 @@ def _hex_rgb(value: str) -> tuple[int, int, int]:
     return color.red(), color.green(), color.blue()
 
 
-def _mix_hex(first: str, second: str, amount: float) -> str:
-    """Blend two hex colours; *amount* is the share of *second* (0..1)."""
-    t = max(0.0, min(1.0, amount))
-    a, b = QColor(first), QColor(second)
-    return "#%02x%02x%02x" % (
-        round(a.red() * (1 - t) + b.red() * t),
-        round(a.green() * (1 - t) + b.green() * t),
-        round(a.blue() * (1 - t) + b.blue() * t),
-    )
-
-
 def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     """Generate the complete QSS for *config* and *palette*.
 
-    Glass is applied generously to chrome, menus, buttons and card surfaces:
-    translucent fills, wide specular highlights and a warm pigment tint.  Only
-    the gallery itself stays strictly matte so photographs keep their colour.
+    Surfaces are clean and matte: translucent fills, wide specular highlights
+    and pigment tints are gone. Only the gallery photographs carry colour.
     """
-    g = config.effective_glass
     is_dark = palette.is_dark
 
     font_stack = ", ".join(f'"{name}"' for name in FONT_CANDIDATES[:-1]) + ", sans-serif"
@@ -352,70 +317,33 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
         _UI_ICON_DIR / ("chevron_down_dark.svg" if is_dark else "chevron_down_light.svg")
     )
 
-    # Glass-modulated surfaces (0.0 -> crisp matte, 1.0 -> deep frosted glass).
-    # Every colour is derived from the palette: no hard-coded blues or purples.
-    highlight = palette.glass_highlight_rgb
+    # Clean matte surfaces. Every colour is derived from the palette: no
+    # hard-coded blues or purples.
+    highlight = palette.highlight_rgb
     ink = palette.ink_rgb
-    input_rgb = _hex_rgb(palette.input_bg)
-    input_focus_rgb = _hex_rgb(palette.input_focus_bg)
-    menu_rgb = _hex_rgb(palette.menu_bg)
-    accent_top = _mix_hex(palette.accent, "#ffffff", 0.14 if is_dark else 0.08)
-    accent_bottom = _mix_hex(palette.accent, "#000000", 0.10 if is_dark else 0.14)
 
-    card_bg = (
-        palette.card_bg
-        if g <= 0.0
-        else (
-            "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-            f"stop:0 {_rgba(highlight, (0.055 + 0.050 * g) if is_dark else (0.90 - 0.10 * g))}, "
-            f"stop:1 {_rgba(highlight, (0.025 + 0.020 * g) if is_dark else (0.78 - 0.12 * g))})"
-        )
-    )
-    card_border = (
-        palette.border
-        if g <= 0.0
-        else _rgba(ink, (0.080 + 0.070 * g) if is_dark else (0.10 + 0.02 * g))
-    )
-    card_top_border = (
-        palette.border
-        if g <= 0.0
-        else _rgba(highlight, (0.10 + 0.16 * g) if is_dark else (0.78 + 0.18 * g))
-    )
-    primary_bg = (
-        palette.accent
-        if g <= 0.0
-        else (
-            "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-            f"stop:0 {accent_top}, stop:1 {accent_bottom})"
-        )
-    )
-    primary_border = (
-        "1px solid transparent"
-        if g <= 0.0
-        else "1px solid "
-        + _rgba(highlight, (0.14 + 0.18 * g) if is_dark else (0.28 + 0.22 * g))
-    )
+    card_bg = palette.card_bg
+    card_border = palette.border
+    card_top_border = palette.border
+    primary_bg = palette.accent
+    primary_border = "1px solid transparent"
     icon_btn_bg = (
         "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-        f"stop:0 {_rgba(highlight, (0.045 + 0.050 * g) if is_dark else (0.62 + 0.12 * g))}, "
-        f"stop:1 {_rgba(highlight, (0.022 + 0.016 * g) if is_dark else (0.50 - 0.04 * g))})"
+        f"stop:0 {_rgba(highlight, 0.045 if is_dark else 0.62)}, "
+        f"stop:1 {_rgba(highlight, 0.022 if is_dark else 0.50)})"
     )
     icon_btn_border = _rgba(
         highlight if is_dark else ink,
-        (0.085 + 0.090 * g) if is_dark else (0.10 + 0.03 * g),
+        0.085 if is_dark else 0.10,
     )
     ghost_hover = _rgba(
         highlight if is_dark else ink,
-        (0.060 + 0.040 * g) if is_dark else (0.055 + 0.020 * g),
+        0.060 if is_dark else 0.055,
     )
     ghost_pressed = _rgba(
         highlight if is_dark else ink, 0.040 if is_dark else 0.085
     )
-    menu_bg = (
-        palette.menu_bg
-        if g <= 0.0
-        else _rgba(menu_rgb, 0.94 if is_dark else 0.96)
-    )
+    menu_bg = palette.menu_bg
     scroll_handle = _rgba(highlight if is_dark else ink, 0.14 if is_dark else 0.18)
     scroll_handle_hover = _rgba(
         highlight if is_dark else ink, 0.26 if is_dark else 0.32
@@ -430,23 +358,15 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     menu_selected = _rgba(palette.accent_rgb, 0.26 if is_dark else 0.14)
     chip_remove_hover_bg = _rgba(_hex_rgb(palette.danger), 0.18 if is_dark else 0.14)
     chip_remove_hover_fg = palette.danger
-    search_bg = (
-        palette.input_bg
-        if g <= 0.0
-        else _rgba(input_rgb, 0.86 if is_dark else 0.72)
-    )
-    search_focus_bg = (
-        palette.input_focus_bg
-        if g <= 0.0
-        else _rgba(input_focus_rgb, 0.94 if is_dark else 0.88)
-    )
+    search_bg = palette.input_bg
+    search_focus_bg = palette.input_focus_bg
 
     accent_focus_ring = _rgba(palette.accent_rgb, 0.85)
     accent_hover_soft = _rgba(palette.accent_rgb, 0.14 if is_dark else 0.10)
     accent_pressed_soft = _rgba(palette.accent_rgb, 0.24 if is_dark else 0.18)
 
     return f"""
-/* Pazik Manager — warm editorial glass ({palette.name}, glass={int(round(g * 100))}%) */
+/* Pazik Manager — warm editorial matte ({palette.name}) */
 
 QWidget {{
     background-color: transparent;
@@ -471,7 +391,7 @@ QInputDialog {{
     background-color: {palette.canvas_bg};
 }}
 
-/* ---- Cards (frosted surfaces with a soft glass sheen) --------------- */
+/* ---- Cards (matte surfaces) ----------------------------------------- */
 QFrame#InfoCard,
 QFrame#FilterCard,
 QFrame#SettingsCard {{
@@ -1456,7 +1376,7 @@ def build_palette(p: ThemePalette) -> QPalette:
 
 
 class ThemeManager(QObject):
-    """Central runtime theme & Liquid Glass state with QSettings persistence."""
+    """Central runtime theme state with QSettings persistence."""
 
     changed = pyqtSignal(object, object)  # (ThemeConfig, ThemePalette)
 
@@ -1469,29 +1389,12 @@ class ThemeManager(QObject):
     def _load_from_settings() -> ThemeConfig:
         settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         theme = str(settings.value(_KEY_THEME, DEFAULT_THEME) or DEFAULT_THEME)
-        raw_enabled = settings.value(_KEY_GLASS_ENABLED, DEFAULT_GLASS_ENABLED)
-        if isinstance(raw_enabled, str):
-            glass_enabled = raw_enabled.lower() not in ("false", "0", "no", "")
-        else:
-            glass_enabled = bool(raw_enabled)
-        try:
-            glass_intensity = int(
-                settings.value(_KEY_GLASS_INTENSITY, DEFAULT_GLASS_INTENSITY)
-            )
-        except (TypeError, ValueError):
-            glass_intensity = DEFAULT_GLASS_INTENSITY
-        return ThemeConfig(
-            theme=theme,
-            glass_enabled=glass_enabled,
-            glass_intensity=glass_intensity,
-        ).clamped()
+        return ThemeConfig(theme=theme).clamped()
 
     @staticmethod
     def _save_to_settings(config: ThemeConfig) -> None:
         settings = QSettings(SETTINGS_ORG, SETTINGS_APP)
         settings.setValue(_KEY_THEME, config.theme)
-        settings.setValue(_KEY_GLASS_ENABLED, config.glass_enabled)
-        settings.setValue(_KEY_GLASS_INTENSITY, config.glass_intensity)
 
     @property
     def config(self) -> ThemeConfig:
@@ -1516,34 +1419,7 @@ class ThemeManager(QObject):
         self.changed.emit(self._config, self._palette)
 
     def set_theme(self, theme_name: str, *, persist: bool = True) -> None:
-        self.set_config(
-            ThemeConfig(
-                theme=theme_name,
-                glass_enabled=self._config.glass_enabled,
-                glass_intensity=self._config.glass_intensity,
-            ),
-            persist=persist,
-        )
-
-    def set_glass_enabled(self, enabled: bool, *, persist: bool = True) -> None:
-        self.set_config(
-            ThemeConfig(
-                theme=self._config.theme,
-                glass_enabled=bool(enabled),
-                glass_intensity=self._config.glass_intensity,
-            ),
-            persist=persist,
-        )
-
-    def set_glass_intensity(self, intensity: int, *, persist: bool = True) -> None:
-        self.set_config(
-            ThemeConfig(
-                theme=self._config.theme,
-                glass_enabled=self._config.glass_enabled,
-                glass_intensity=int(intensity),
-            ),
-            persist=persist,
-        )
+        self.set_config(ThemeConfig(theme=theme_name), persist=persist)
 
     def reset_defaults(self, *, persist: bool = True) -> None:
         self.set_config(ThemeConfig(), persist=persist)

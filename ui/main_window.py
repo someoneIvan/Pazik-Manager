@@ -148,7 +148,7 @@ class MainWindow(QMainWindow):
         self.sidebar.relocate_library_requested.connect(self.relocate_library)
         self.sidebar.remove_library_requested.connect(self.remove_library)
 
-        # --- top bar (Liquid Glass chrome) --------------------------------
+        # --- top bar (matte chrome) ---------------------------------------
         self.top_bar = GlassSurface(role="topbar")
         self.top_bar.setObjectName("TopBar")
         top_h = QHBoxLayout(self.top_bar)
@@ -246,10 +246,6 @@ class MainWindow(QMainWindow):
         self.gallery.photo_selected.connect(self._on_photo_selected)
         self.gallery.photo_activated.connect(self._open_viewer)
         self.gallery.context_action.connect(self._on_gallery_context_action)
-        self.gallery.verticalScrollBar().valueChanged.connect(
-            self.top_bar.invalidate_backdrop
-        )
-        self.top_bar.set_backdrop_source(self.gallery.viewport())
 
         self.empty_label = QLabel()
         self.empty_label.setObjectName("EmptyState")
@@ -567,9 +563,7 @@ class MainWindow(QMainWindow):
         icon = app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
-        apply_win11_window_chrome(
-            self, mgr.config.is_dark, mgr.config.effective_glass
-        )
+        apply_win11_window_chrome(self, mgr.config.is_dark)
 
     def _refresh_toolbar_icons(self, palette: ThemePalette) -> None:
         self._search_icon_action.setIcon(icons.search_icon(palette.muted))
@@ -596,15 +590,13 @@ class MainWindow(QMainWindow):
             icon = app_icon()
             if not icon.isNull():
                 self.setWindowIcon(icon)
-        apply_win11_window_chrome(self, config.is_dark, config.effective_glass)
+        apply_win11_window_chrome(self, config.is_dark)
         self._refresh_theme_actions()
-        self.top_bar.invalidate_backdrop()
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
         cfg = theme_manager().config
-        apply_win11_window_chrome(self, cfg.is_dark, cfg.effective_glass)
-        self.top_bar.invalidate_backdrop()
+        apply_win11_window_chrome(self, cfg.is_dark)
 
     # --------------------------------------------------------- appearance
     def open_settings(self) -> None:
@@ -998,7 +990,6 @@ class MainWindow(QMainWindow):
 
     def _on_zoom_changed(self, value: int) -> None:
         self.gallery.set_icon_size(value)
-        self.top_bar.invalidate_backdrop()
 
     def _on_photo_selected(self, photo_id: int) -> None:
         photo = self.catalog.get_photo(photo_id)
@@ -1068,20 +1059,16 @@ class MainWindow(QMainWindow):
         self._update_empty_state()
         self._update_count(len(photos))
         self._set_center_page("map" if self._section == "map" else "gallery")
-        self.top_bar.invalidate_backdrop()
 
     def _set_center_page(self, page: str) -> None:
         """Switch the central area between the thumbnail grid and the map."""
         if page == "map":
             target = self.map_view
-            source = self.map_view.map
         else:
             target = self.center_stack.widget(0)
-            source = self.gallery.viewport()
         if self.center_stack.currentWidget() is target:
             return
         self.center_stack.setCurrentWidget(target)
-        self.top_bar.set_backdrop_source(source)
 
     def _show_map_section(self) -> None:
         self.sidebar.select_section("map")
@@ -1089,7 +1076,7 @@ class MainWindow(QMainWindow):
             self._on_section_selected("map")
 
     def _on_map_view_moved(self, *_args) -> None:
-        self.top_bar.invalidate_backdrop()
+        pass
 
     def _update_empty_state(self) -> None:
         has_photos = bool(self._photos)

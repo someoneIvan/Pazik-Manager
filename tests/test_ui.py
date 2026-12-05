@@ -213,16 +213,12 @@ def test_tag_assign_preserves_unchecked_state(qapp, populated):
     dialog.close()
 
 
-def test_glass_disabled_equals_zero_stylesheet(qapp):
+def test_stylesheet_is_matte_and_themed(qapp):
     from ui.theme import DARK_PALETTE, LIGHT_PALETTE, ThemeConfig, build_stylesheet
 
-    off = build_stylesheet(ThemeConfig("dark", False, 100), DARK_PALETTE)
-    zero = build_stylesheet(ThemeConfig("dark", True, 0), DARK_PALETTE)
-    assert off == zero
-    assert "IBM Plex Sans" in off
-
-    dark = build_stylesheet(ThemeConfig("dark", True, 60), DARK_PALETTE)
-    light = build_stylesheet(ThemeConfig("light", True, 60), LIGHT_PALETTE)
+    dark = build_stylesheet(ThemeConfig("dark"), DARK_PALETTE)
+    light = build_stylesheet(ThemeConfig("light"), LIGHT_PALETTE)
+    assert "IBM Plex Sans" in dark
     assert DARK_PALETTE.accent in dark
     assert LIGHT_PALETTE.accent in light
     assert dark != light
@@ -234,15 +230,8 @@ def test_theme_manager_roundtrip(qapp):
     manager = theme_manager()
     original = manager.config
     try:
-        manager.set_config(ThemeConfig("light", True, 40), persist=False)
+        manager.set_config(ThemeConfig("light"), persist=False)
         assert manager.palette.is_dark is False
-        assert abs(manager.config.effective_glass - 0.4) < 1e-9
-
-        manager.set_glass_enabled(False, persist=False)
-        assert manager.config.effective_glass == 0.0
-        # A disabled effect wins over the intensity slider.
-        manager.set_glass_intensity(100, persist=False)
-        assert manager.config.effective_glass == 0.0
 
         manager.set_theme("dark", persist=False)
         assert manager.palette.is_dark is True
@@ -268,12 +257,12 @@ def test_app_icon_is_available_and_themed(qapp):
     manager = theme_manager()
     original = manager.config
     try:
-        manager.set_config(ThemeConfig("dark", True, 50), persist=False)
+        manager.set_config(ThemeConfig("dark"), persist=False)
         dark_icon = app_icon()
         assert not dark_icon.isNull()
         assert not dark_icon.pixmap(32, 32).isNull()
 
-        manager.set_config(ThemeConfig("light", True, 50), persist=False)
+        manager.set_config(ThemeConfig("light"), persist=False)
         light_icon = app_icon()
         assert not light_icon.isNull()
         assert not light_icon.pixmap(32, 32).isNull()
@@ -295,12 +284,11 @@ def test_settings_dialog_controls(qapp, monkeypatch):
     manager = theme_manager()
     original = manager.config
     try:
-        manager.set_config(ThemeConfig("dark", True, 50), persist=False)
+        manager.set_config(ThemeConfig("dark"), persist=False)
         dialog = SettingsDialog()
         dialog.show()
         qapp.processEvents()
 
-        assert dialog.glass_switch.isChecked() is True
         dialog._on_theme_picked("light")
         assert manager.config.theme == "light"
         assert dialog.light_card.isChecked() is True
@@ -310,15 +298,6 @@ def test_settings_dialog_controls(qapp, monkeypatch):
         assert dialog.light_card.isChecked() is True
         assert dialog.dark_card.isChecked() is False
 
-        dialog._on_glass_toggled(False)
-        assert manager.config.glass_enabled is False
-        assert dialog.intensity_slider.isEnabled() is False
-
-        # Dragging the slider only previews; the value is applied on idle.
-        dialog.intensity_slider.setValue(80)
-        assert dialog.intensity_value_label.text() == "Отключён"
-        dialog._flush_intensity()
-        assert manager.config.glass_intensity == 80
         dialog.close()
     finally:
         manager.set_config(original, persist=False)
@@ -426,10 +405,10 @@ def test_menu_structure_library_actions_and_panel_toggles(qapp, populated):
     manager = theme_manager()
     original = manager.config
     try:
-        manager.set_config(ThemeConfig("light", True, 60), persist=False)
+        manager.set_config(ThemeConfig("light"), persist=False)
         assert window._light_theme_action.isChecked() is True
         assert window._dark_theme_action.isChecked() is False
-        manager.set_config(ThemeConfig("dark", True, 60), persist=False)
+        manager.set_config(ThemeConfig("dark"), persist=False)
         assert window._dark_theme_action.isChecked() is True
     finally:
         manager.set_config(original, persist=False)

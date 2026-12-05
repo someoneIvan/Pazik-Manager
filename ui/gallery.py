@@ -137,13 +137,12 @@ class _GalleryItemDelegate(QStyledItemDelegate):
     def paint(self, painter: QPainter, option, index) -> None:
         mgr = theme_manager()
         pal = mgr.palette
-        glass = mgr.config.effective_glass
 
         photo_id = index.data(Qt.ItemDataRole.UserRole)
         if photo_id is None:
             self._paint_header(painter, option, index, pal)
         else:
-            self._paint_photo(painter, option, index, pal, glass)
+            self._paint_photo(painter, option, index, pal)
 
     def _paint_header(
         self, painter: QPainter, option, index, pal: ThemePalette
@@ -212,7 +211,6 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         option,
         index,
         pal: ThemePalette,
-        glass: float,
     ) -> None:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -231,14 +229,6 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         if selected:
             fill_a = 38 if pal.is_dark else 24
             painter.fillPath(card_path, QColor(ar, ag, ab, fill_a))
-            if glass > 0.0:
-                sheen = QLinearGradient(cell.topLeft(), cell.bottomLeft())
-                sheen.setColorAt(
-                    0.0,
-                    QColor(255, 255, 255, int(round((18 if pal.is_dark else 70) * glass))),
-                )
-                sheen.setColorAt(0.45, QColor(255, 255, 255, 0))
-                painter.fillPath(card_path, sheen)
             painter.setPen(QPen(QColor(ar, ag, ab, 150 if pal.is_dark else 140), 1.5))
             painter.drawPath(card_path)
         elif hovered:
