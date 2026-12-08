@@ -68,7 +68,7 @@ from .theme import (
     theme_manager,
 )
 from .viewer import ImageViewer
-from .workers import ScanWorker
+from .workers import ScanWorker, WingetInstallWorker
 
 log = logging.getLogger(__name__)
 
@@ -784,7 +784,6 @@ class MainWindow(QMainWindow):
     def _install_exiftool(self) -> None:
         """Install ExifTool via winget, then re-detect it."""
         import shutil
-        import subprocess
 
         winget = shutil.which("winget")
         if not winget:
@@ -800,26 +799,14 @@ class MainWindow(QMainWindow):
             return
 
         self.statusBar().showMessage("Установка ExifTool…")
-        QApplication.processEvents()
-        try:
-            result = subprocess.run(
-                [
-                    winget,
-                    "install",
-                    "--id",
-                    "OliverBetz.ExifTool",
-                    "--accept-source-agreements",
-                    "--accept-package-agreements",
-                    "--disable-interactivity",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=600,
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            QMessageBox.warning(self, "ExifTool", f"Не удалось запустить winget:<br>{exc}")
-            return
+        # Run winget off the UI thread: the install can take minutes.
+        worker = WingetInstallWorker(winget, self)
+        worker.finished_install.connect(self._on_exiftool_install_finished)
+        worker.start()
+        return
 
+    def _on_exiftool_install_finished(self, payload) -> None:
+        ok, stdout, stderr = payload
         from core import exiftool
 
         exiftool.reset_cache()
@@ -835,11 +822,16 @@ class MainWindow(QMainWindow):
                 "пересканируйте библиотеки, чтобы прочитать RAW-файлы.",
             )
         else:
+            if ok:
+                output = (stdout or stderr or "")[-800:]
+                detail = f"Вывод winget:<br><code>{output}</code>"
+            else:
+                detail = f"Запуск winget завершился с ошибкой: {stderr or stdout}"
             QMessageBox.warning(
                 self,
                 "ExifTool",
                 "Установка завершилась, но ExifTool не найден.<br><br>"
-                f"Вывод winget:<br><code>{(result.stdout or result.stderr or '')[-800:]}</code>"
+                f"{detail}"
                 "<br><br>Перезапустите приложение.",
             )
 
@@ -862,30 +854,28 @@ class MainWindow(QMainWindow):
         self._run_next_scan()
 
     def _run_next_scan(self) -> None:
-        if not self._scan_queue:
-            self._finish_scan_ui()
-            return
-        library_id, regenerate = self._scan_queue.pop(0)
-        library = self.catalog.get_library(library_id)
-        if library is None:
-            self._run_next_scan()
-            return
+        while self._scan_queue:
+            library_id, regenerate = self._scan_queue.pop(0)
+            library = self.catalog.get_library(library_id)
+            if library is None:
+                continue
+            self._set_scan_ui(True)
+            self.progress.setRange(0, 0)  # indeterminate until the first tick
+            self.statusBar().showMessage(f"Сканирование: {library.name}")
 
-        self._set_scan_ui(True)
-        self.progress.setRange(0, 0)  # indeterminate until the first tick
-        self.statusBar().showMessage(f"Сканирование: {library.name}")
-
-        worker = ScanWorker(
-            str(self.catalog.db.path),
-            library,
-            regenerate_thumbnails=regenerate,
-        )
-        worker.progress.connect(self._on_scan_progress)
-        worker.finished_scan.connect(self._on_scan_finished)
-        worker.failed.connect(self._on_scan_failed)
-        worker.finished.connect(self._on_worker_finished)
-        self._active_worker = worker
-        worker.start()
+            worker = ScanWorker(
+                str(self.catalog.db.path),
+                library,
+                regenerate_thumbnails=regenerate,
+            )
+            worker.progress.connect(self._on_scan_progress)
+            worker.finished_scan.connect(self._on_scan_finished)
+            worker.failed.connect(self._on_scan_failed)
+            worker.finished.connect(self._on_worker_finished)
+            self._active_worker = worker
+            worker.start()
+            return
+        self._finish_scan_ui()
 
     def _on_scan_progress(self, done: int, total: int, path: str) -> None:
         if total:
@@ -1027,6 +1017,9 @@ class MainWindow(QMainWindow):
             query.untagged = True
         elif self._section == "missing":
             query.missing = True
+        elif self._section == "map":
+            # The map only plots photos that have coordinates.
+            query.has_location = True
 
         values = self.filters.values()
         if values["date_from"]:
@@ -1121,10 +1114,13 @@ class MainWindow(QMainWindow):
         if photo is None:
             return
 
-        photos = self._photos or [photo]
+        photos = list(self._photos) if self._photos else [photo]
         index = next((i for i, p in enumerate(photos) if p.id == photo_id), None)
         if index is None:
-            photos, index = [photo], 0
+            # The photo is not part of the current query (e.g. it was picked
+            # from the map); append it so the viewer still shows it.
+            photos.append(photo)
+            index = len(photos) - 1
 
         viewer = ImageViewer(photos, index, self)
         viewer.exec()
@@ -1140,7 +1136,9 @@ class MainWindow(QMainWindow):
         if sys.platform == "win32":
             import subprocess
 
-            subprocess.Popen(["explorer", "/select,", str(path)])
+            # A single argument keeps paths with spaces intact: explorer
+            # takes everything after "/select," as the object path.
+            subprocess.Popen(["explorer", f"/select,{path}"])
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 

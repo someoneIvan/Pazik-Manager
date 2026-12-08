@@ -214,6 +214,16 @@ class Catalog:
         file_name = Path(path).name
         ext = Path(path).suffix.lower().lstrip(".")
 
+        if fields:
+            # Field names come from callers (metadata extraction); a typo
+            # would otherwise surface as a raw sqlite error.
+            allowed = {row[1] for row in self.db.query("PRAGMA table_info(photos)")}
+            unknown = set(fields) - allowed
+            if unknown:
+                raise ValueError(
+                    f"Unknown photo column(s): {', '.join(sorted(unknown))}"
+                )
+
         existing = self.db.query_one(
             "SELECT id FROM photos WHERE library_id = ? AND path = ?",
             (library_id, path),
@@ -325,8 +335,8 @@ class Catalog:
             params.append(query.date_to + "T23:59:59")
 
         if query.camera_model:
-            where.append("p.camera_model LIKE ?")
-            params.append(f"%{query.camera_model}%")
+            where.append("py_lower(p.camera_model) LIKE ?")
+            params.append(f"%{query.camera_model.strip().lower()}%")
 
         if query.missing is not None:
             where.append("p.is_missing = ?")
@@ -475,6 +485,14 @@ class Catalog:
         for r in rows:
             groups.setdefault((r["library_id"], r["content_hash"]), []).append(r)
 
+        # Tag counts for every photo, so ranking a group does not need a
+        # query per row.
+        tag_counts: dict[int, int] = {}
+        for r in self.db.query(
+            "SELECT photo_id, COUNT(*) AS c FROM photo_tags GROUP BY photo_id"
+        ):
+            tag_counts[int(r["photo_id"])] = int(r["c"])
+
         # Geotags are handled separately below: they move as one unit.
         meta_fields = [
             "width", "height", "date_taken", "camera_make", "camera_model",
@@ -487,23 +505,25 @@ class Catalog:
                 continue
 
             def rank(r: sqlite3.Row) -> tuple:
-                tag_count = self.db.query_one(
-                    "SELECT COUNT(*) AS c FROM photo_tags WHERE photo_id = ?",
-                    (r["id"],),
-                )["c"]
                 # Present first, then richer in tags, then lowest id.
-                return (1 if not r["is_missing"] else 0, tag_count, -r["id"])
+                return (
+                    1 if not r["is_missing"] else 0,
+                    tag_counts.get(int(r["id"]), 0),
+                    -r["id"],
+                )
 
             survivor = max(group, key=rank)
             keep_id = int(survivor["id"])
 
             # Union of every tag across the group.
             tag_ids: set[int] = set()
-            for r in group:
-                for t in self.db.query(
-                    "SELECT tag_id FROM photo_tags WHERE photo_id = ?", (r["id"],)
-                ):
-                    tag_ids.add(int(t["tag_id"]))
+            group_ids = [int(r["id"]) for r in group]
+            id_placeholders = ", ".join("?" for _ in group_ids)
+            for t in self.db.query(
+                f"SELECT tag_id FROM photo_tags WHERE photo_id IN ({id_placeholders})",
+                group_ids,
+            ):
+                tag_ids.add(int(t["tag_id"]))
 
             # Fill null metadata on the survivor from any sibling that has it.
             updates: dict[str, object] = {}
@@ -801,7 +821,6 @@ def _row_to_photo(r: sqlite3.Row) -> Photo:
         thumb_name=r["thumb_name"],
         is_missing=bool(r["is_missing"]),
         date_added=r["date_added"],
-        date_modified=r["date_modified"],
         latitude=r["latitude"],
         longitude=r["longitude"],
         geo_source=r["geo_source"],

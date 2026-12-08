@@ -17,8 +17,40 @@ from pathlib import Path
 # Ensure the project root is importable when launched as a script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+log = logging.getLogger(__name__)
+
+
+def _install_exception_hook() -> None:
+    """Log uncaught exceptions and show a dialog instead of dying silently."""
+
+    def hook(exc_type, exc, tb):
+        log.error(
+            "Unhandled exception:\n%s",
+            "".join(traceback.format_exception(exc_type, exc, tb)),
+        )
+        try:
+            # QMessageBox requires a QApplication; if the hook fires before
+            # one exists (e.g. during the imports below), only log.
+            from PyQt6.QtWidgets import QApplication, QMessageBox
+
+            if QApplication.instance() is not None:
+                QMessageBox.critical(
+                    None,
+                    "Pazik Manager — ошибка",
+                    f"Произошла непредвиденная ошибка:\n\n{exc_type.__name__}: {exc}",
+                )
+        except Exception:  # pragma: no cover - never fail inside the hook
+            pass
+
+    sys.excepthook = hook
+
+
+# Install the hook before any PyQt6 / project imports so that import-time
+# failures are logged too.
+_install_exception_hook()
+
 from PyQt6.QtCore import QLibraryInfo, QLocale, QTranslator  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from core import exiftool  # noqa: E402
 from core.catalog import Catalog  # noqa: E402
@@ -29,8 +61,6 @@ from ui.theme import (  # noqa: E402
     theme_manager,
     ui_font,
 )
-
-log = logging.getLogger(__name__)
 
 #: Kept alive for the lifetime of the application (QTranslator is not owned).
 _qt_translator: QTranslator | None = None
@@ -44,26 +74,6 @@ def _install_translations(app: QApplication) -> None:
     if translator.load(QLocale(QLocale.Language.Russian), "qtbase", "_", translations):
         app.installTranslator(translator)
         _qt_translator = translator
-
-
-def _install_exception_hook() -> None:
-    """Log uncaught exceptions and show a dialog instead of dying silently."""
-
-    def hook(exc_type, exc, tb):
-        log.error(
-            "Unhandled exception:\n%s",
-            "".join(traceback.format_exception(exc_type, exc, tb)),
-        )
-        try:
-            QMessageBox.critical(
-                None,
-                "Pazik Manager — ошибка",
-                f"Произошла непредвиденная ошибка:\n\n{exc_type.__name__}: {exc}",
-            )
-        except Exception:  # pragma: no cover - never fail inside the hook
-            pass
-
-    sys.excepthook = hook
 
 
 def _configure_logging() -> None:
@@ -128,8 +138,6 @@ def main(argv: list[str] | None = None) -> int:
     else:
         log.info("ExifTool found: %s", exiftool.get_exiftool_path())
 
-    _install_exception_hook()
-
     catalog = Catalog()
 
     # One-time repair for duplicates left behind by older versions where moving
@@ -143,8 +151,6 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("Duplicate-photo cleanup failed")
 
     window = MainWindow(catalog)
-    if not icon.isNull():
-        window.setWindowIcon(icon)
 
     # Launch full-screen by default; --windowed is handy for development.
     if windowed:

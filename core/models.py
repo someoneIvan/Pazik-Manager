@@ -127,7 +127,6 @@ class Photo:
     thumb_name: Optional[str] = None
     is_missing: bool = False
     date_added: Optional[str] = None
-    date_modified: Optional[str] = None
     #: Signed decimal degrees (WGS-84), read from EXIF or set manually.
     latitude: Optional[float] = None
     longitude: Optional[float] = None

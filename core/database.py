@@ -57,7 +57,6 @@ CREATE TABLE IF NOT EXISTS photos (
     geo_source    TEXT,
     is_missing    INTEGER NOT NULL DEFAULT 0,
     date_added    TEXT NOT NULL,
-    date_modified TEXT,
     UNIQUE(library_id, path)
 );
 

@@ -755,7 +755,7 @@ class PhotoInfo(QWidget):
         remove.setFixedSize(16, 16)
         remove.setToolTip("Убрать тег")
         remove.setCursor(Qt.CursorShape.PointingHandCursor)
-        remove.clicked.connect(lambda _=False, t=tag: self._on_remove_tag(t))
+        remove.clicked.connect(lambda: self._on_remove_tag(tag))
         h.addWidget(remove)
         return chip
 

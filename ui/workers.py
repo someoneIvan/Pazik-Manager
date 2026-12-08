@@ -65,3 +65,43 @@ class ScanWorker(QThread):
             self.failed.emit(str(exc))
         finally:
             catalog.close()
+
+
+class WingetInstallWorker(QThread):
+    """Runs the ``winget install`` command off the UI thread.
+
+    The install can take minutes; blocking the UI thread with
+    ``subprocess.run`` would freeze the whole application.
+    """
+
+    finished_install = pyqtSignal(object)  # (ok, stdout, stderr)
+
+    def __init__(self, winget_path: str, parent=None):
+        super().__init__(parent)
+        self._winget = winget_path
+
+    def run(self) -> None:  # executed in the worker thread
+        import subprocess
+
+        cmd = [
+            self._winget,
+            "install",
+            "--id",
+            "OliverBetz.ExifTool",
+            "--accept-source-agreements",
+            "--accept-package-agreements",
+            "--disable-interactivity",
+        ]
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=600,
+            )
+            self.finished_install.emit(
+                (True, result.stdout or "", result.stderr or "")
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            log.exception("winget install failed")
+            self.finished_install.emit((False, "", str(exc)))
