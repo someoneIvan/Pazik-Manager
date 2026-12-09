@@ -310,7 +310,7 @@ def test_about_contains_yandex_terms_link():
 
 
 def test_viewer_zoom_slider_and_fullscreen(qapp, populated):
-    """The viewer offers a smooth zoom slider and a framed fullscreen mode."""
+    """The viewer offers a smooth zoom slider and fullscreen presentation."""
     from core.catalog import PhotoQuery
     from ui.viewer import ImageViewer, _scale_to_slider
 
@@ -337,7 +337,7 @@ def test_viewer_zoom_slider_and_fullscreen(qapp, populated):
     assert viewer.footer.parent() is viewer
     assert viewer.view.is_presentation()
 
-    # Painting exercises the matte/frame code path.
+    # Painting exercises the fullscreen matte code path.
     assert not viewer.grab().isNull()
     assert not viewer.footer.grab().isNull()
 
@@ -383,7 +383,7 @@ def test_menu_structure_library_actions_and_panel_toggles(qapp, populated):
     qapp.processEvents()
 
     titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
-    assert titles == ["Файл", "Правка", "Библиотека", "Просмотр", "Теги", "Справка"]
+    assert titles == ["Файл", "Правка", "Библиотека", "Просмотр", "Теги", "Техника", "Справка"]
 
     help_menu = window.menuBar().actions()[-1].menu()
     help_texts = [action.text() for action in help_menu.actions() if action.text()]

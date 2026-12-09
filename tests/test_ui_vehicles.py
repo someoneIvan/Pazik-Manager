@@ -1,0 +1,177 @@
+"""Offscreen tests for the vehicle UI: sidebar, dialogs, photo panel."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+pytest.importorskip("PyQt6")
+
+from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtWidgets import QApplication  # noqa: E402
+
+from core.catalog import Catalog  # noqa: E402
+from core.scanner import Scanner  # noqa: E402
+from tests.conftest import make_jpeg  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture()
+def populated(tmp_path):
+    catalog = Catalog(tmp_path / "ui_vehicles.db")
+    lib = catalog.add_library(tmp_path / "photos")
+    (tmp_path / "photos").mkdir(parents=True, exist_ok=True)
+    make_jpeg(tmp_path / "photos" / "a.jpg", exif_datetime="2020:01:02 03:04:05")
+    make_jpeg(tmp_path / "photos" / "b.jpg")
+    Scanner(catalog).scan_library(lib)
+    yield catalog
+    catalog.close()
+
+
+def test_vehicle_card_dialog_creates_model_depot_and_history(qapp, populated):
+    from ui.vehicle_editor import VehicleCardDialog
+
+    dialog = VehicleCardDialog(populated)
+    dialog.fleet_number.setText("1234")
+    dialog.model_combo.setEditText("Tatra T3")
+    dialog.type_combo.setCurrentIndex(dialog.type_combo.findData("tram"))
+    dialog.depot_combo.setEditText("Парк №1")
+    dialog.city.setText("Москва")
+    dialog.new_number.setText("0314")
+    dialog.new_from.setText("2001")
+    dialog.new_to.setText("2010")
+    dialog._on_add_number()
+    dialog.accept()
+
+    vehicle = dialog.vehicle
+    assert vehicle is not None
+    saved = populated.get_vehicle(vehicle.id)
+    assert saved.fleet_number == "1234"
+    assert saved.model_name == "Tatra T3"
+    assert saved.depot_name == "Парк №1"
+    assert saved.city == "Москва"
+    model = populated.get_vehicle_model(saved.model_id)
+    assert model.vehicle_type == "tram"
+
+    numbers = populated.list_vehicle_numbers(vehicle.id)
+    assert [(n.fleet_number, n.valid_from, n.valid_to) for n in numbers] == [
+        ("0314", "2001", "2010")
+    ]
+
+    # Removing a historic number in the editor deletes it on save.
+    edit = VehicleCardDialog(populated, saved)
+    edit.numbers_list.setCurrentRow(0)
+    edit._on_remove_number()
+    edit.accept()
+    assert populated.list_vehicle_numbers(vehicle.id) == []
+
+
+def test_vehicle_assign_dialog_links_and_preserves_roles(qapp, populated):
+    from core.catalog import PhotoQuery
+    from ui.vehicle_editor import VehicleAssignDialog
+
+    model = populated.create_vehicle_model("Tatra T3", "tram")
+    tram = populated.create_vehicle("1234", model_id=model.id)
+    bus = populated.create_vehicle("2002")
+    photo = populated.search(PhotoQuery())[0]
+    populated.add_vehicle_to_photo(photo.id, tram.id)  # role defaults to "tram"
+
+    dialog = VehicleAssignDialog(populated, photo)
+    assert dialog._checks[tram.id].isChecked()
+    dialog._checks[bus.id].setChecked(True)
+    dialog.accept()
+
+    linked = {v.id: v.photo_role for v in populated.get_photo_vehicles(photo.id)}
+    assert linked == {tram.id: "tram", bus.id: "other"}
+
+
+def test_main_window_vehicle_selection_filters_gallery(qapp, populated):
+    from core.catalog import PhotoQuery
+    from ui.main_window import MainWindow
+
+    vehicle = populated.create_vehicle("1234", city="Москва")
+    photo = populated.search(PhotoQuery())[0]
+    populated.add_vehicle_to_photo(photo.id, vehicle.id)
+
+    window = MainWindow(populated)
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 2
+
+    window._on_vehicle_selected(vehicle.id)
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 1
+    assert window._photos[0].id == photo.id
+
+    window._on_section_selected("all")
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 2
+    window.close()
+
+
+def test_sidebar_lists_vehicles_and_emits_selection(qapp, populated):
+    from ui.sidebar import KIND_VEHICLE, Sidebar
+
+    depot = populated.create_depot("Парк №1", group_name="Мосгортранс")
+    vehicle = populated.create_vehicle("1234", depot_id=depot.id)
+    populated.add_vehicle_number(vehicle.id, "0314")
+
+    sidebar = Sidebar(populated)
+    payloads = [
+        item.data(0, Qt.ItemDataRole.UserRole)
+        for item in _iter_tree(sidebar.tree)
+    ]
+    assert (KIND_VEHICLE, vehicle.id) in payloads
+
+    # Search matches a historic fleet number.
+    sidebar.search.setText("0314")
+    sidebar._apply_search()
+    payloads = [
+        item.data(0, Qt.ItemDataRole.UserRole)
+        for item in _iter_tree(sidebar.tree)
+    ]
+    assert (KIND_VEHICLE, vehicle.id) in payloads
+
+    selected = []
+    sidebar.vehicle_selected.connect(selected.append)
+    sidebar._restore_selection((KIND_VEHICLE, vehicle.id))
+    assert selected == [vehicle.id]
+    sidebar.close()
+
+
+def test_photo_info_vehicle_chips_and_removal(qapp, populated):
+    from core.catalog import PhotoQuery
+    from ui.photo_info import PhotoInfo
+
+    vehicle = populated.create_vehicle("1234")
+    photo = populated.search(PhotoQuery())[0]
+    populated.add_vehicle_to_photo(photo.id, vehicle.id)
+
+    panel = PhotoInfo(populated)
+    panel.set_photo(photo)
+    assert panel.vehicles_layout.count() == 1
+
+    changed = []
+    panel.vehicles_changed.connect(lambda: changed.append(True))
+    panel._on_remove_vehicle(vehicle)
+    assert changed
+    assert populated.get_photo_vehicles(photo.id) == []
+    # Placeholder replaces the chips once nothing is linked.
+    assert panel.vehicles_layout.count() == 1
+    panel.close()
+
+
+def _iter_tree(tree):
+    stack = [tree.invisibleRootItem().child(i) for i in range(tree.topLevelItemCount())]
+    while stack:
+        item = stack.pop()
+        yield item
+        for i in range(item.childCount()):
+            stack.append(item.child(i))

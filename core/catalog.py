@@ -1094,6 +1094,10 @@ class Catalog:
         )
         return [_row_to_vehicle_number(r) for r in rows]
 
+    def delete_vehicle_number(self, number_id: int) -> None:
+        self.db.execute("DELETE FROM vehicle_numbers WHERE id = ?", (number_id,))
+        self.db.commit()
+
     # -- photo <-> vehicle ---------------------------------------------------
     def _default_photo_role(self, vehicle_id: int) -> str:
         """Role defaults to the vehicle model's type, else ``other``."""

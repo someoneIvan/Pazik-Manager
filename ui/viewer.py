@@ -23,7 +23,6 @@ from PyQt6.QtGui import (
     QKeySequence,
     QPainter,
     QPainterPath,
-    QPen,
     QPixmap,
     QShortcut,
 )
@@ -46,7 +45,7 @@ from core.models import RASTER_EXTENSIONS, Photo
 
 from . import icons
 from .glass import GlassSurface, apply_win11_window_chrome
-from .theme import ThemeConfig, ThemePalette, theme_manager
+from .theme import RADIUS_MENU, ThemeConfig, ThemePalette, theme_manager
 
 #: Longest edge a raster image is decoded to.  Prevents multi-hundred-megabyte
 #: pixmaps for very high resolution files while keeping detail for zooming.
@@ -290,69 +289,26 @@ class ZoomView(QGraphicsView):
     # -- painting ----------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().paintEvent(event)
-        self._draw_photo_frame()
+        if self._presentation:
+            self._draw_photo_matte()
 
-    def _draw_photo_frame(self) -> None:
-        """Thin lens-like border, plus a printed-photo matte in fullscreen."""
+    def _draw_photo_matte(self) -> None:
         if self._item is None:
             return
         mapped = self.mapFromScene(self._item.sceneBoundingRect()).boundingRect()
         if mapped.width() < 8 or mapped.height() < 8:
             return
-        rect = mapped.adjusted(0, 0, -1, -1)
+        photo_rect = QRectF(mapped.adjusted(0, 0, -1, -1))
+        matte_rect = photo_rect.adjusted(-13, -13, 13, 13)
 
-        palette = theme_manager().palette
+        band = QPainterPath()
+        band.addRect(matte_rect)
+        photo_path = QPainterPath()
+        photo_path.addRect(photo_rect)
+        band = band.subtracted(photo_path)
+
         painter = QPainter(self.viewport())
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        if self._presentation:
-            # A real matte band around the photo; fullscreen always reads as
-            # "a framed print", even on a large monitor.
-            matte = rect.adjusted(-13, -13, 13, 13)
-            matte_rect = QRectF(matte)
-            photo_rect = QRectF(rect)
-
-            for spread, alpha in ((6, 14), (3, 22), (1, 30)):
-                painter.setPen(QPen(QColor(0, 0, 0, alpha), 1.0))
-                painter.drawRoundedRect(
-                    matte_rect.adjusted(
-                        -spread, -spread, spread, spread
-                    ),
-                    6.0 + spread,
-                    6.0 + spread,
-                )
-
-            band = QPainterPath()
-            band.addRoundedRect(matte_rect, 6.0, 6.0)
-            photo_path = QPainterPath()
-            photo_path.addRoundedRect(photo_rect, 3.0, 3.0)
-            band = band.subtracted(photo_path)
-            matte_col = QColor(palette.card_bg)
-            matte_col.setAlpha(170 if palette.is_dark else 205)
-            painter.fillPath(band, matte_col)
-
-            rim = QColor(
-                *(
-                    palette.highlight_rgb
-                    if palette.is_dark
-                    else palette.ink_rgb
-                ),
-                70 if palette.is_dark else 58,
-            )
-            painter.setPen(QPen(rim, 1.0))
-            painter.drawRoundedRect(matte_rect, 6.0, 6.0)
-
-        base = (
-            palette.highlight_rgb
-            if palette.is_dark
-            else palette.ink_rgb
-        )
-        alpha = 78 if palette.is_dark else 50
-        if self._presentation:
-            alpha += 22
-        painter.setPen(QPen(QColor(*base, alpha), 1.0))
-        painter.drawRoundedRect(QRectF(rect), 3.0, 3.0)
+        painter.fillPath(band, QColor(theme_manager().palette.card_bg))
         painter.end()
 
     # -- events ------------------------------------------------------------
@@ -472,10 +428,6 @@ class ImageViewer(QDialog):
         )
         footer_l.addWidget(self.next_btn)
 
-        div = QFrame()
-        div.setObjectName("ToolbarDivider")
-        footer_l.addWidget(div)
-
         self.zoom_out_btn = self._icon_button(
             "Уменьшить (−)", lambda: self.view.zoom_by(1 / 1.25), size=32
         )
@@ -495,14 +447,14 @@ class ImageViewer(QDialog):
         footer_l.addWidget(self.zoom_slider)
 
         self.fit_btn = QPushButton("По размеру")
-        self.fit_btn.setObjectName("Ghost")
+        self.fit_btn.setObjectName("CompactGhost")
         self.fit_btn.setToolTip("Подогнать к окну (0)")
         self.fit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.fit_btn.clicked.connect(self.view.fit_to_window)
         footer_l.addWidget(self.fit_btn)
 
         self.actual_btn = QPushButton("100%")
-        self.actual_btn.setObjectName("Ghost")
+        self.actual_btn.setObjectName("CompactGhost")
         self.actual_btn.setToolTip("Оригинальный размер (1)")
         self.actual_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.actual_btn.clicked.connect(self.view.actual_size)
@@ -526,7 +478,7 @@ class ImageViewer(QDialog):
         footer_l.addWidget(self.fullscreen_btn)
 
         self.close_btn = QPushButton("Закрыть")
-        self.close_btn.setObjectName("Ghost")
+        self.close_btn.setObjectName("CompactGhost")
         self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.close_btn.clicked.connect(self.accept)
         footer_l.addWidget(self.close_btn)
@@ -725,7 +677,7 @@ class ImageViewer(QDialog):
     def _float_footer(self) -> None:
         self._root_layout.removeWidget(self.footer)
         self.footer.setParent(self)
-        self.footer.set_corner_radius(13)
+        self.footer.set_corner_radius(RADIUS_MENU)
         self._footer_floating = True
         self.footer.show()
         self.footer.raise_()

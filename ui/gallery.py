@@ -6,14 +6,13 @@ import datetime as _dt
 from collections import OrderedDict
 from typing import Optional
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QColor,
     QFont,
     QFontMetrics,
     QIcon,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -97,6 +96,7 @@ def _group_by_date(photos: list[Photo]) -> "OrderedDict[str, list[Photo]]":
 ACTION_OPEN = "open"
 ACTION_EXPLORER = "explorer"
 ACTION_COPY_PATH = "copy_path"
+ACTION_ASSIGN_VEHICLES = "assign_vehicles"
 
 
 def _placeholder_icon(palette: Optional[ThemePalette] = None) -> QIcon:
@@ -155,8 +155,8 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         count = index.data(_GROUP_COUNT_ROLE)
 
         font = QFont(option.font)
-        font.setPixelSize(14)
-        font.setWeight(QFont.Weight.DemiBold)
+        font.setPixelSize(13)
+        font.setWeight(QFont.Weight.Medium)
         painter.setFont(font)
         fm = QFontMetrics(font)
 
@@ -165,43 +165,21 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         text_h = rect.height() - 10.0
         title_w = float(fm.horizontalAdvance(title))
 
-        painter.setPen(QColor(pal.text_strong))
+        painter.setPen(QColor(pal.muted))
         painter.drawText(
             QRectF(rect.left() + left_pad, text_y, title_w + 6.0, text_h),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             title,
         )
 
-        cursor_x = rect.left() + left_pad + title_w + 10.0
-
         if count is not None:
             count_text = str(count)
-            cfont = QFont(option.font)
-            cfont.setPixelSize(12)
-            cfont.setWeight(QFont.Weight.Medium)
-            painter.setFont(cfont)
-            cfm = QFontMetrics(cfont)
-            cw = float(cfm.horizontalAdvance(count_text))
-            painter.setPen(QColor(pal.muted))
+            cw = float(fm.horizontalAdvance(count_text))
             painter.drawText(
-                QRectF(cursor_x, text_y, cw + 4.0, text_h),
+                QRectF(rect.left() + left_pad + title_w + 10.0, text_y, cw + 4.0, text_h),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                 count_text,
             )
-            cursor_x += cw + 14.0
-
-        # Delicate fading hairline rule to the right
-        line_right = rect.right() - 8.0
-        if line_right - cursor_x > 24.0:
-            line_y = text_y + text_h / 2.0 + 0.5
-            grad = QLinearGradient(cursor_x, line_y, line_right, line_y)
-            ir, ig, ib = pal.ink_rgb
-            alpha = 26 if pal.is_dark else 24
-            grad.setColorAt(0.0, QColor(ir, ig, ib, alpha))
-            grad.setColorAt(0.85, QColor(ir, ig, ib, alpha // 2))
-            grad.setColorAt(1.0, QColor(ir, ig, ib, 0))
-            painter.setPen(QPen(grad, 1.0))
-            painter.drawLine(QPointF(cursor_x, line_y), QPointF(line_right, line_y))
 
         painter.restore()
 
@@ -223,21 +201,6 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         ar, ag, ab = pal.accent_rgb
         ir, ig, ib = pal.ink_rgb
 
-        # Card surface on hover / selection
-        card_path = QPainterPath()
-        card_path.addRoundedRect(cell, 10.0, 10.0)
-        if selected:
-            fill_a = 38 if pal.is_dark else 24
-            painter.fillPath(card_path, QColor(ar, ag, ab, fill_a))
-            painter.setPen(QPen(QColor(ar, ag, ab, 150 if pal.is_dark else 140), 1.5))
-            painter.drawPath(card_path)
-        elif hovered:
-            painter.fillPath(
-                card_path, QColor(ir, ig, ib, 14 if pal.is_dark else 11)
-            )
-            painter.setPen(QPen(QColor(ir, ig, ib, 26 if pal.is_dark else 22), 1.0))
-            painter.drawPath(card_path)
-
         # Thumbnail box (exact 4:3 aspect)
         icon_sz = self._gallery.iconSize()
         pad_x = (cell.width() - icon_sz.width()) / 2.0
@@ -249,7 +212,7 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         )
 
         thumb_path = QPainterPath()
-        thumb_path.addRoundedRect(thumb_rect, 7.0, 7.0)
+        thumb_path.addRoundedRect(thumb_rect, 2.0, 2.0)
 
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         if isinstance(icon, QIcon) and not icon.isNull():
@@ -270,11 +233,16 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         else:
             painter.fillPath(thumb_path, QColor(pal.placeholder_bg))
 
-        # Crisp 1px inner frame around thumbnail so bright/dark photos never bleed
-        frame_a = 26 if pal.is_dark else 28
-        painter.setPen(QPen(QColor(ir, ig, ib, frame_a), 1.0))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawPath(thumb_path)
+        # Hover: a faint scrim over the photo itself. Selection: a crisp
+        # accent stroke, no card backdrop.
+        if hovered and not selected:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(ir, ig, ib, 22 if pal.is_dark else 18))
+            painter.drawPath(thumb_path)
+        elif selected:
+            painter.setPen(QPen(QColor(ar, ag, ab), 2.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(thumb_path)
 
         # Missing-file indicator badge
         if index.data(_MISSING_ROLE):
@@ -541,8 +509,13 @@ class Gallery(QListWidget):
         copy_action.triggered.connect(
             lambda: self.context_action.emit(ACTION_COPY_PATH, pid)
         )
+        vehicles_action = QAction("Привязать технику…", menu)
+        vehicles_action.triggered.connect(
+            lambda: self.context_action.emit(ACTION_ASSIGN_VEHICLES, pid)
+        )
         menu.addAction(open_action)
         menu.addAction(explorer_action)
         menu.addSeparator()
+        menu.addAction(vehicles_action)
         menu.addAction(copy_action)
         menu.exec(self.mapToGlobal(pos))

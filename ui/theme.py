@@ -323,19 +323,8 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     ink = palette.ink_rgb
 
     card_bg = palette.card_bg
-    card_border = palette.border
-    card_top_border = palette.border
     primary_bg = palette.accent
     primary_border = "1px solid transparent"
-    icon_btn_bg = (
-        "qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-        f"stop:0 {_rgba(highlight, 0.045 if is_dark else 0.62)}, "
-        f"stop:1 {_rgba(highlight, 0.022 if is_dark else 0.50)})"
-    )
-    icon_btn_border = _rgba(
-        highlight if is_dark else ink,
-        0.085 if is_dark else 0.10,
-    )
     ghost_hover = _rgba(
         highlight if is_dark else ink,
         0.060 if is_dark else 0.055,
@@ -361,9 +350,7 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     search_bg = palette.input_bg
     search_focus_bg = palette.input_focus_bg
 
-    accent_focus_ring = _rgba(palette.accent_rgb, 0.85)
-    accent_hover_soft = _rgba(palette.accent_rgb, 0.14 if is_dark else 0.10)
-    accent_pressed_soft = _rgba(palette.accent_rgb, 0.24 if is_dark else 0.18)
+    accent_focus_ring = _rgba(palette.accent_rgb, 0.55)
 
     return f"""
 /* Pazik Manager — warm editorial matte ({palette.name}) */
@@ -396,14 +383,13 @@ QFrame#InfoCard,
 QFrame#FilterCard,
 QFrame#SettingsCard {{
     background-color: {card_bg};
-    border: 1px solid {card_border};
-    border-top-color: {card_top_border};
+    border: none;
     border-radius: {RADIUS_CARD}px;
 }}
 
 QFrame#TagChip {{
     background-color: {card_bg};
-    border: 1px solid {palette.border};
+    border: none;
     border-radius: 9px;
 }}
 
@@ -442,19 +428,10 @@ QPushButton#MapOpen {{
 
 QPushButton#MapOpen:hover {{
     background-color: {ghost_hover};
-    border-color: {palette.accent};
 }}
 
 QPushButton#MapOpen:pressed {{
     background-color: {ghost_pressed};
-}}
-
-QFrame#ToolbarDivider {{
-    background-color: {palette.divider};
-    min-width: 1px;
-    max-width: 1px;
-    margin-top: 6px;
-    margin-bottom: 6px;
 }}
 
 /* ---- Menu bar ------------------------------------------------------- */
@@ -565,7 +542,7 @@ QLineEdit#SidebarSearch:focus {{
 /* ---- Buttons -------------------------------------------------------- */
 QPushButton {{
     background-color: {palette.control_bg};
-    border: 1px solid {palette.border};
+    border: 1px solid transparent;
     border-radius: 8px;
     padding: 6px 13px;
     color: {palette.text};
@@ -574,7 +551,6 @@ QPushButton {{
 
 QPushButton:hover {{
     background-color: {palette.control_hover};
-    border-color: {palette.border_strong};
 }}
 
 QPushButton:pressed {{
@@ -588,7 +564,7 @@ QPushButton:focus {{
 QPushButton:disabled {{
     background-color: {palette.control_disabled_bg};
     color: {palette.disabled_text};
-    border-color: {palette.border_subtle};
+    border-color: transparent;
 }}
 
 QPushButton#Primary {{
@@ -600,7 +576,7 @@ QPushButton#Primary {{
 
 QPushButton#Primary:hover {{
     background: {palette.accent_hover};
-    border-color: rgba(255, 255, 255, 0.25);
+    border-color: transparent;
 }}
 
 QPushButton#Primary:pressed {{
@@ -615,13 +591,12 @@ QPushButton#Primary:disabled {{
 
 QPushButton#Ghost {{
     background-color: transparent;
-    border: 1px solid {palette.border};
+    border: 1px solid transparent;
     color: {palette.text};
 }}
 
 QPushButton#Ghost:hover {{
     background-color: {ghost_hover};
-    border-color: {palette.border_strong};
 }}
 
 QPushButton#Ghost:pressed {{
@@ -630,7 +605,7 @@ QPushButton#Ghost:pressed {{
 
 QPushButton#Ghost:disabled {{
     background-color: transparent;
-    border-color: {palette.border_subtle};
+    border-color: transparent;
     color: {palette.disabled_text};
 }}
 
@@ -654,19 +629,18 @@ QPushButton#CompactGhost:pressed {{
 }}
 
 QPushButton#IconButton {{
-    background: {icon_btn_bg};
-    border: 1px solid {icon_btn_border};
+    background-color: transparent;
+    border: 1px solid transparent;
     border-radius: 8px;
     padding: 0px;
 }}
 
 QPushButton#IconButton:hover {{
-    background-color: {accent_hover_soft};
-    border-color: {_rgba(palette.accent_rgb, 0.50)};
+    background-color: {ghost_hover};
 }}
 
 QPushButton#IconButton:pressed {{
-    background-color: {accent_pressed_soft};
+    background-color: {ghost_pressed};
 }}
 
 QPushButton#IconButton:focus {{
@@ -686,7 +660,6 @@ QPushButton#PanelIconButton {{
 
 QPushButton#PanelIconButton:hover {{
     background-color: {ghost_hover};
-    border-color: {palette.border};
 }}
 
 QPushButton#PanelIconButton:pressed {{
@@ -706,7 +679,7 @@ QPushButton#PanelIconButton:disabled {{
 
 QPushButton#Compact {{
     background-color: transparent;
-    border: 1px solid {palette.border};
+    border: 1px solid transparent;
     border-radius: 6px;
     padding: 3px 9px;
     color: {palette.text_secondary};
@@ -716,7 +689,6 @@ QPushButton#Compact {{
 
 QPushButton#Compact:hover {{
     background-color: {ghost_hover};
-    border-color: {palette.border_strong};
     color: {palette.text};
 }}
 
@@ -726,7 +698,7 @@ QPushButton#Compact:pressed {{
 
 QPushButton#Compact:disabled {{
     color: {palette.disabled_text};
-    border-color: {palette.border_subtle};
+    border-color: transparent;
 }}
 
 QPushButton#ChipRemove {{
@@ -1097,7 +1069,7 @@ QCheckBox#FilterToggle::indicator:checked {{
 /* ---- Group boxes ---------------------------------------------------- */
 QGroupBox {{
     background-color: {card_bg};
-    border: 1px solid {palette.border};
+    border: none;
     border-radius: {RADIUS_CARD}px;
     margin-top: 16px;
     padding: 12px 10px 8px 10px;
@@ -1196,12 +1168,11 @@ QLabel#EmptyHint {{
 }}
 
 QLabel#FilterCount {{
-    background-color: {_rgba(palette.accent_rgb, 0.16)};
-    border-radius: 8px;
-    padding: 0px 5px;
-    color: {palette.accent};
-    font-size: {FONT_PX_2XS}px;
-    font-weight: 600;
+    background-color: transparent;
+    padding: 0px;
+    color: {palette.muted};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 400;
 }}
 
 QLabel#GeoCoords {{
@@ -1268,7 +1239,7 @@ QSplitter::handle {{
 }}
 
 QSplitter::handle:hover {{
-    background-color: {_rgba(palette.accent_rgb, 0.45)};
+    background-color: {ghost_hover};
 }}
 
 QSplitter::handle:horizontal {{

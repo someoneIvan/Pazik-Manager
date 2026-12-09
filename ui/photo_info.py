@@ -32,13 +32,14 @@ from PyQt6.QtWidgets import (
 from core import paths, thumbnail
 from core.catalog import Catalog
 from core.geo import format_decimal, format_dms, is_valid
-from core.models import RASTER_EXTENSIONS, Photo, Tag
+from core.models import RASTER_EXTENSIONS, Photo, Tag, Vehicle
 
 from . import icons
 from .geo_dialog import GeoTagDialog
 from .map_widget import MapWidget, load_last_view, save_last_view
 from .tag_editor import TagAssignDialog
 from .theme import ThemeConfig, ThemePalette, theme_manager
+from .vehicle_editor import VehicleAssignDialog, vehicle_label
 
 _PREVIEW_MIN_HEIGHT = 110
 _PREVIEW_MAX_HEIGHT = 188
@@ -189,6 +190,7 @@ class PhotoInfo(QWidget):
     """Right-hand panel showing details of the current photo."""
 
     tags_changed = pyqtSignal()
+    vehicles_changed = pyqtSignal()
     open_requested = pyqtSignal(int)
     explorer_requested = pyqtSignal(int)
     #: Coordinates of the current photo changed (map editor or dialog).
@@ -405,6 +407,29 @@ class PhotoInfo(QWidget):
 
         details_layout.addWidget(self._divider())
 
+        # --- vehicles on the photo ------------------------------------------
+        self.vehicles_header = SectionHeader("На снимке")
+        self.add_vehicle_btn = QPushButton("+")
+        self.add_vehicle_btn.setObjectName("PanelIconButton")
+        self.add_vehicle_btn.setFixedSize(22, 22)
+        self.add_vehicle_btn.setToolTip("Привязать технику")
+        self.add_vehicle_btn.setAccessibleName("Привязать технику")
+        self.add_vehicle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_vehicle_btn.clicked.connect(self._on_add_vehicle)
+        self.vehicles_header.add_widget(self.add_vehicle_btn)
+        details_layout.addWidget(self.vehicles_header)
+
+        self.vehicles_container = QWidget()
+        self.vehicles_container.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
+        )
+        self.vehicles_layout = FlowLayout(
+            self.vehicles_container, margin=0, h_spacing=5, v_spacing=5
+        )
+        details_layout.addWidget(self.vehicles_container)
+
+        details_layout.addWidget(self._divider())
+
         # --- tags ----------------------------------------------------------
         self.tags_header = SectionHeader("Теги")
         self.add_tag_btn = QPushButton("+")
@@ -480,6 +505,7 @@ class PhotoInfo(QWidget):
         self._fill_metadata(photo)
         self._fill_preview(photo)
         self._fill_geo(photo, recenter=changed)
+        self._fill_vehicles()
         self._fill_tags(photo.tags)
 
     def refresh_tags(self, photo: Optional[Photo] = None) -> None:
@@ -550,12 +576,13 @@ class PhotoInfo(QWidget):
         self.preview.setText("Нет миниатюры")
         self.meta_form.clear()
         self._fill_geo(None)
+        self._clear_vehicles()
         self._clear_tags()
         self._set_enabled(False)
         self._set_details_visible(False)
 
     def _set_enabled(self, enabled: bool) -> None:
-        for widget in (self.add_tag_btn, self.open_btn, self.explorer_btn):
+        for widget in (self.add_tag_btn, self.add_vehicle_btn, self.open_btn, self.explorer_btn):
             widget.setEnabled(enabled)
         self._update_geo_actions()
 
@@ -758,6 +785,75 @@ class PhotoInfo(QWidget):
         remove.clicked.connect(lambda: self._on_remove_tag(tag))
         h.addWidget(remove)
         return chip
+
+    # -- vehicles ------------------------------------------------------------
+    def _fill_vehicles(self) -> None:
+        self._clear_vehicles()
+        if self._photo is None:
+            return
+        vehicles = self.catalog.get_photo_vehicles(self._photo.id)
+        if not vehicles:
+            placeholder = QLabel("Техника не привязана")
+            placeholder.setObjectName("MutedSmall")
+            self.vehicles_layout.addWidget(placeholder)
+            return
+        for vehicle in vehicles:
+            self.vehicles_layout.addWidget(self._vehicle_chip(vehicle))
+        self.vehicles_container.updateGeometry()
+
+    def _vehicle_chip(self, vehicle: Vehicle) -> QWidget:
+        chip = QFrame()
+        chip.setObjectName("TagChip")
+        chip.setFixedHeight(22)
+        tooltip = vehicle_label(vehicle)
+        details = [vehicle.depot_name or vehicle.city, vehicle.vin]
+        extra = " · ".join(part for part in details if part)
+        if extra:
+            tooltip += f"\n{extra}"
+        chip.setToolTip(tooltip)
+
+        h = QHBoxLayout(chip)
+        h.setContentsMargins(6, 1, 2, 1)
+        h.setSpacing(4)
+
+        name = QLabel(vehicle_label(vehicle))
+        name.setObjectName("TagChipName")
+        name.setTextFormat(Qt.TextFormat.PlainText)
+        name.setWordWrap(False)
+        h.addWidget(name)
+
+        remove = QPushButton("×")
+        remove.setObjectName("ChipRemove")
+        remove.setFixedSize(16, 16)
+        remove.setToolTip("Отвязать технику")
+        remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        remove.clicked.connect(lambda: self._on_remove_vehicle(vehicle))
+        h.addWidget(remove)
+        return chip
+
+    def _clear_vehicles(self) -> None:
+        while self.vehicles_layout.count():
+            item = self.vehicles_layout.takeAt(0)
+            widget = item.widget() if item is not None else None
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.vehicles_container.updateGeometry()
+
+    def _on_add_vehicle(self) -> None:
+        if self._photo is None:
+            return
+        dialog = VehicleAssignDialog(self.catalog, self._photo, self)
+        if dialog.exec():
+            self._fill_vehicles()
+            self.vehicles_changed.emit()
+
+    def _on_remove_vehicle(self, vehicle: Vehicle) -> None:
+        if self._photo is None:
+            return
+        self.catalog.remove_vehicle_from_photo(self._photo.id, vehicle.id)
+        self._fill_vehicles()
+        self.vehicles_changed.emit()
 
     # -- geotag ------------------------------------------------------------
     def _geo_coordinates(self) -> Optional[tuple[float, float]]:

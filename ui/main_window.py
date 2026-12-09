@@ -53,13 +53,20 @@ from core.tile_providers import YANDEX_API_TERMS_URL, YANDEX_TERMS_URL
 
 from . import icons
 from .filters import FilterPanel
-from .gallery import ACTION_COPY_PATH, ACTION_EXPLORER, ACTION_OPEN, Gallery
+from .gallery import (
+    ACTION_ASSIGN_VEHICLES,
+    ACTION_COPY_PATH,
+    ACTION_EXPLORER,
+    ACTION_OPEN,
+    Gallery,
+)
 from .glass import GlassSurface, apply_win11_window_chrome
 from .map_view import MapView
 from .photo_info import PhotoInfo
 from .settings_dialog import SettingsDialog
 from .sidebar import Sidebar
 from .tag_editor import TagManagerDialog
+from .vehicle_editor import VehicleAssignDialog, VehicleCardDialog, vehicle_label
 from .theme import (
     IconProvider,
     ThemeConfig,
@@ -106,6 +113,7 @@ class MainWindow(QMainWindow):
         # Filter/selection state
         self._library_id: Optional[int] = None
         self._tag_id: Optional[int] = None
+        self._vehicle_id: Optional[int] = None
         self._section: str = "all"
         self._search_text: str = ""
         self._photos: list[Photo] = []
@@ -140,9 +148,13 @@ class MainWindow(QMainWindow):
         self.sidebar = Sidebar(self.catalog)
         self.sidebar.library_selected.connect(self._on_library_selected)
         self.sidebar.tag_selected.connect(self._on_tag_selected)
+        self.sidebar.vehicle_selected.connect(self._on_vehicle_selected)
         self.sidebar.section_selected.connect(self._on_section_selected)
         self.sidebar.add_library_requested.connect(self.add_library)
         self.sidebar.manage_tags_requested.connect(self.open_tag_manager)
+        self.sidebar.add_vehicle_requested.connect(self.add_vehicle_card)
+        self.sidebar.edit_vehicle_requested.connect(self.edit_vehicle_card)
+        self.sidebar.delete_vehicle_requested.connect(self.delete_vehicle_card)
         self.sidebar.rescan_library_requested.connect(self.rescan_library)
         self.sidebar.open_library_requested.connect(self.open_library)
         self.sidebar.relocate_library_requested.connect(self.relocate_library)
@@ -174,13 +186,6 @@ class MainWindow(QMainWindow):
         self.search.textChanged.connect(self._on_search_changed)
         top_h.addWidget(self.search, 1)
 
-        top_h.addWidget(self._toolbar_divider())
-
-        # Compact photographic thumbnail zoom control
-        self._zoom_small_lbl = QLabel()
-        self._zoom_small_lbl.setToolTip("Меньше миниатюры")
-        top_h.addWidget(self._zoom_small_lbl)
-
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(120, 340)
         self.zoom_slider.setSingleStep(10)
@@ -195,12 +200,6 @@ class MainWindow(QMainWindow):
         self.zoom_slider.setValue(saved_zoom)
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         top_h.addWidget(self.zoom_slider)
-
-        self._zoom_large_lbl = QLabel()
-        self._zoom_large_lbl.setToolTip("Крупнее миниатюры")
-        top_h.addWidget(self._zoom_large_lbl)
-
-        top_h.addWidget(self._toolbar_divider())
 
         self.rescan_btn = QPushButton()
         self.rescan_btn.setObjectName("IconButton")
@@ -266,6 +265,7 @@ class MainWindow(QMainWindow):
         self.filters.changed.connect(self._schedule_refresh)
         self.photo_info = PhotoInfo(self.catalog)
         self.photo_info.tags_changed.connect(self._on_tags_changed)
+        self.photo_info.vehicles_changed.connect(self._on_vehicles_changed)
         self.photo_info.open_requested.connect(self._open_viewer)
         self.photo_info.explorer_requested.connect(self._show_in_explorer_by_id)
         self.photo_info.geo_changed.connect(self._on_geo_changed)
@@ -328,12 +328,6 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.count_label)
 
         self._refresh_toolbar_icons(theme_manager().palette)
-
-    @staticmethod
-    def _toolbar_divider() -> QFrame:
-        div = QFrame()
-        div.setObjectName("ToolbarDivider")
-        return div
 
     @staticmethod
     def _panel_divider() -> QWidget:
@@ -474,6 +468,19 @@ class MainWindow(QMainWindow):
             self._action("Менеджер тегов…", self.open_tag_manager, QKeySequence("Ctrl+T"))
         )
 
+        # --- Vehicles ---------------------------------------------------------
+        vehicles_menu = self.menuBar().addMenu("Т&ехника")
+        vehicles_menu.addAction(
+            self._action("Новая карточка…", self.add_vehicle_card)
+        )
+        vehicles_menu.addAction(
+            self._action(
+                "Привязать технику к фото…",
+                self._assign_vehicles_current,
+                QKeySequence("Ctrl+Shift+V"),
+            )
+        )
+
         # --- Help: legal links live in the About dialog, not in the menu ----
         help_menu = self.menuBar().addMenu("&Справка")
         help_menu.addAction(self._action("ExifTool…", self._show_exiftool_info))
@@ -568,12 +575,6 @@ class MainWindow(QMainWindow):
     def _refresh_toolbar_icons(self, palette: ThemePalette) -> None:
         self._search_icon_action.setIcon(icons.search_icon(palette.muted))
         self._clear_action.setIcon(icons.clear_icon(palette.muted))
-        self._zoom_small_lbl.setPixmap(
-            icons.grid_small_icon(palette.muted).pixmap(QSize(13, 13))
-        )
-        self._zoom_large_lbl.setPixmap(
-            icons.grid_large_icon(palette.muted).pixmap(QSize(14, 14))
-        )
         self.add_btn.setIcon(icons.folder_plus_icon(palette.accent_text))
         self.settings_btn.setIcon(icons.settings_icon(palette.text))
         self.fullscreen_btn.setIcon(icons.fullscreen_icon(palette.text))
@@ -750,6 +751,63 @@ class MainWindow(QMainWindow):
     def open_tag_manager(self) -> None:
         dialog = TagManagerDialog(self.catalog, self)
         dialog.exec()
+        self.sidebar.reload(keep_selection=True)
+        self._refresh_gallery()
+
+    # -------------------------------------------------------------- vehicles
+    def add_vehicle_card(self) -> None:
+        dialog = VehicleCardDialog(self.catalog, parent=self)
+        if dialog.exec():
+            self.sidebar.reload(keep_selection=True)
+            if dialog.vehicle is not None:
+                self.statusBar().showMessage(
+                    f"Карточка сохранена: {vehicle_label(dialog.vehicle)}", 5000
+                )
+
+    def edit_vehicle_card(self, vehicle_id: int) -> None:
+        vehicle = self.catalog.get_vehicle(vehicle_id)
+        dialog = VehicleCardDialog(self.catalog, vehicle, self)
+        if dialog.exec():
+            self.sidebar.reload(keep_selection=True)
+            self._refresh_gallery()
+            if self.gallery.selected_photo_id() is not None:
+                self._on_photo_selected(self.gallery.selected_photo_id())
+
+    def delete_vehicle_card(self, vehicle_id: int) -> None:
+        vehicle = self.catalog.get_vehicle(vehicle_id)
+        confirm = QMessageBox.question(
+            self,
+            "Удалить карточку",
+            f"Удалить «{vehicle_label(vehicle)}»?\n\n"
+            f"Карточка будет отвязана от {vehicle.photo_count} фото; "
+            "сами фотографии и файлы не пострадают.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        self.catalog.delete_vehicle(vehicle_id)
+        if self._vehicle_id == vehicle_id:
+            self._on_section_selected("all")
+            self.sidebar.select_section("all")
+        self.sidebar.reload(keep_selection=True)
+        self._refresh_gallery()
+        if self.gallery.selected_photo_id() is not None:
+            self._on_photo_selected(self.gallery.selected_photo_id())
+
+    def _assign_vehicles_current(self) -> None:
+        photo_id = self.gallery.selected_photo_id()
+        if photo_id is None:
+            return
+        photo = self.catalog.get_photo(photo_id)
+        if photo is None:
+            return
+        dialog = VehicleAssignDialog(self.catalog, photo, self)
+        if dialog.exec():
+            self._on_photo_selected(photo_id)
+            self._on_vehicles_changed()
+
+    def _on_vehicles_changed(self) -> None:
         self.sidebar.reload(keep_selection=True)
         self._refresh_gallery()
 
@@ -955,6 +1013,7 @@ class MainWindow(QMainWindow):
     def _on_library_selected(self, library_id: int) -> None:
         self._library_id = library_id
         self._tag_id = None
+        self._vehicle_id = None
         self._section = ""
         self._update_library_actions()
         self._schedule_refresh()
@@ -962,6 +1021,15 @@ class MainWindow(QMainWindow):
     def _on_tag_selected(self, tag_id: int) -> None:
         self._tag_id = tag_id
         self._library_id = None
+        self._vehicle_id = None
+        self._section = ""
+        self._update_library_actions()
+        self._schedule_refresh()
+
+    def _on_vehicle_selected(self, vehicle_id: int) -> None:
+        self._vehicle_id = vehicle_id
+        self._library_id = None
+        self._tag_id = None
         self._section = ""
         self._update_library_actions()
         self._schedule_refresh()
@@ -970,6 +1038,7 @@ class MainWindow(QMainWindow):
         self._section = section
         self._library_id = None
         self._tag_id = None
+        self._vehicle_id = None
         self._update_library_actions()
         self._schedule_refresh()
 
@@ -1013,6 +1082,7 @@ class MainWindow(QMainWindow):
         query.text = self._search_text or None
         if self._tag_id is not None:
             query.tag_ids = [self._tag_id]
+        query.vehicle_id = self._vehicle_id
         if self._section == "untagged":
             query.untagged = True
         elif self._section == "missing":
@@ -1085,6 +1155,7 @@ class MainWindow(QMainWindow):
         elif (
             self._search_text
             or self._tag_id is not None
+            or self._vehicle_id is not None
             or self._section not in ("all", "")
             or any(self.filters.values().values())
         ):
@@ -1152,6 +1223,9 @@ class MainWindow(QMainWindow):
             if photo is not None:
                 QApplication.clipboard().setText(photo.path)
                 self.statusBar().showMessage("Путь скопирован", 3000)
+        elif action == ACTION_ASSIGN_VEHICLES:
+            self.gallery.select_photo_id(photo_id)
+            self._assign_vehicles_current()
 
     def _assign_tags_current(self) -> None:
         photo_id = self.gallery.selected_photo_id()

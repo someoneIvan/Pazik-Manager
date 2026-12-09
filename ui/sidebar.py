@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QLineEdit,
     QMenu,
     QPushButton,
@@ -40,6 +39,9 @@ from .theme import ThemeConfig, ThemePalette, theme_manager
 KIND_SECTION = "section"
 KIND_LIBRARY = "library"
 KIND_TAG = "tag"
+KIND_VEHICLE = "vehicle"
+#: Pseudo-payload of the "Техника" section header (context menu only).
+KIND_VEHICLES_ROOT = "vehicles_root"
 
 # Internal roles used by the delegate / expand-state tracking.
 SECTION_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -150,10 +152,14 @@ class Sidebar(GlassSurface):
 
     library_selected = pyqtSignal(int)
     tag_selected = pyqtSignal(int)
+    vehicle_selected = pyqtSignal(int)
     section_selected = pyqtSignal(str)   # "all" | "map" | "untagged" | "missing"
 
     add_library_requested = pyqtSignal()
     manage_tags_requested = pyqtSignal()
+    add_vehicle_requested = pyqtSignal()
+    edit_vehicle_requested = pyqtSignal(int)
+    delete_vehicle_requested = pyqtSignal(int)
     rescan_library_requested = pyqtSignal(int)
     open_library_requested = pyqtSignal(int)
     relocate_library_requested = pyqtSignal(int)
@@ -178,9 +184,6 @@ class Sidebar(GlassSurface):
         header = QHBoxLayout()
         header.setContentsMargins(2, 1, 0, 1)
         header.setSpacing(2)
-        title = QLabel("Pazik")
-        title.setObjectName("Heading")
-        header.addWidget(title)
         header.addStretch(1)
 
         self.add_library_btn = QPushButton()
@@ -439,7 +442,51 @@ class Sidebar(GlassSurface):
                     "Создайте первый тег в менеджере тегов",
                 )
 
-            if searching and not visible_libraries and not tag_groups:
+            # Vehicles: one section grouped by depot (or city for depot-less
+            # cards).  Search goes through the catalogue so historic fleet
+            # numbers, VIN and group names match too.
+            vehicles = self.catalog.list_vehicles(text=needle or None)
+            if vehicles:
+                vehicle_root = self._section_item("Техника", len(vehicles))
+                vehicle_root.setData(
+                    0, Qt.ItemDataRole.UserRole, (KIND_VEHICLES_ROOT, 0)
+                )
+                groups: dict[str, list] = {}
+                for vehicle in vehicles:
+                    key = vehicle.depot_name or vehicle.city or "Без парка"
+                    groups.setdefault(key, []).append(vehicle)
+                for key in sorted(groups):
+                    group_item = self._item(vehicle_root, key)
+                    group_item.setFlags(
+                        group_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+                    )
+                    group_item.setForeground(0, QColor(pal.text_secondary))
+                    for vehicle in groups[key]:
+                        label = f"№ {vehicle.fleet_number}"
+                        if vehicle.model_name:
+                            label += f" · {vehicle.model_name}"
+                        self._item(
+                            group_item,
+                            label,
+                            payload=(KIND_VEHICLE, vehicle.id),
+                            count=vehicle.photo_count,
+                            tooltip=(
+                                f"{key} · {vehicle.photo_count} фото"
+                                + (f"\nVIN: {vehicle.vin}" if vehicle.vin else "")
+                            ),
+                        )
+            elif not searching:
+                vehicle_root = self._section_item("Техника", 0)
+                vehicle_root.setData(
+                    0, Qt.ItemDataRole.UserRole, (KIND_VEHICLES_ROOT, 0)
+                )
+                self._hint_item(
+                    vehicle_root,
+                    "Нет карточек",
+                    "ПКМ → «Новая карточка…» или привяжите технику к фото",
+                )
+
+            if searching and not visible_libraries and not tag_groups and not vehicles:
                 self._hint_item(
                     self.tree,
                     "Ничего не найдено",
@@ -570,6 +617,8 @@ class Sidebar(GlassSurface):
             self.library_selected.emit(int(value))
         elif kind == KIND_TAG:
             self.tag_selected.emit(int(value))
+        elif kind == KIND_VEHICLE:
+            self.vehicle_selected.emit(int(value))
         elif kind == KIND_SECTION:
             self.section_selected.emit(str(value))
 
@@ -620,7 +669,32 @@ class Sidebar(GlassSurface):
         if item is None:
             return
         data = item.data(0, Qt.ItemDataRole.UserRole)
-        if not data or data[0] != KIND_LIBRARY:
+        if not data:
+            return
+        if data[0] == KIND_VEHICLES_ROOT:
+            menu = QMenu(self)
+            add_card = QAction("Новая карточка…", menu)
+            add_card.triggered.connect(self.add_vehicle_requested.emit)
+            menu.addAction(add_card)
+            menu.exec(self.tree.mapToGlobal(pos))
+            return
+        if data[0] == KIND_VEHICLE:
+            vehicle_id = int(data[1])
+            menu = QMenu(self)
+            edit_card = QAction("Открыть карточку…", menu)
+            edit_card.triggered.connect(
+                lambda: self.edit_vehicle_requested.emit(vehicle_id)
+            )
+            delete_card = QAction("Удалить карточку…", menu)
+            delete_card.triggered.connect(
+                lambda: self.delete_vehicle_requested.emit(vehicle_id)
+            )
+            menu.addAction(edit_card)
+            menu.addSeparator()
+            menu.addAction(delete_card)
+            menu.exec(self.tree.mapToGlobal(pos))
+            return
+        if data[0] != KIND_LIBRARY:
             return
         library_id = int(data[1])
 
