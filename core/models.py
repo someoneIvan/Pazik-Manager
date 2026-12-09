@@ -60,6 +60,34 @@ RASTER_EXTENSIONS: frozenset[str] = frozenset(
     {"jpg", "jpeg", "png", "tif", "tiff", "webp", "bmp"}
 )
 
+#: Canonical transport types.  Used both for ``VehicleModel.vehicle_type`` and
+#: for the ``role`` of a photo-to-vehicle link (what kind of transport the
+#: photo shows), so urban rail, road and mainline rail archives share one
+#: vocabulary.
+VEHICLE_TYPES: tuple[str, ...] = (
+    "bus",
+    "tram",
+    "trolleybus",
+    "metro",
+    "train",               # mainline / long-distance stock
+    "train_suburban",      # электрички и пригородные поезда
+    "train_long_distance", # поезда дальнего следования
+    "monorail",
+    "funicular",
+    "cable_car",
+    "water",               # речной/водный городской транспорт
+    "other",
+)
+
+#: Lifecycle states of a vehicle card.
+VEHICLE_STATUSES: tuple[str, ...] = (
+    "active",
+    "withdrawn",
+    "sold",
+    "scrapped",
+    "unknown",
+)
+
 
 def is_supported(filename: str) -> bool:
     """Return ``True`` if *filename* has a supported photo extension."""
@@ -139,6 +167,85 @@ class Photo:
         if self.width and self.height:
             return f"{self.width}×{self.height}"
         return ""
+
+
+# ---------------------------------------------------------------------------
+# Transport vehicles
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class VehicleModel:
+    """A model of rolling stock (ЛиАЗ-5256.36, Tatra T3, ...)."""
+
+    id: int
+    name: str
+    vehicle_type: str = "other"
+    manufacturer: Optional[str] = None
+    note: Optional[str] = None
+    created_at: Optional[str] = None
+    vehicle_count: int = 0
+
+
+@dataclass
+class Depot:
+    """A depot / operating enterprise; ``group_name`` is the parent holding
+    (e.g. «Мосгортранс» for its individual parks)."""
+
+    id: int
+    name: str
+    city: Optional[str] = None
+    group_name: Optional[str] = None
+    created_at: Optional[str] = None
+    vehicle_count: int = 0
+
+
+@dataclass
+class Vehicle:
+    """A single vehicle card (one physical tram, bus, locomotive, ...).
+
+    Identity is ``fleet_number`` + depot (or city when no depot is known);
+    ``vin`` is the stable serial number that survives renumbering.  Historic
+    fleet numbers live in :class:`VehicleNumber` rows.
+    """
+
+    id: int
+    fleet_number: str
+    model_id: Optional[int] = None
+    depot_id: Optional[int] = None
+    vin: Optional[str] = None
+    city: Optional[str] = None
+    #: 0 = city simply unknown (NULL is not "no city"), 1 = user confirmed it.
+    city_confirmed: bool = False
+    year_built: Optional[int] = None
+    #: NULL = still in service, -1 = withdrawn with unknown year.
+    year_withdrawn: Optional[int] = None
+    status: str = "unknown"
+    notes: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    # Display conveniences, filled by joins where available.
+    model_name: Optional[str] = None
+    depot_name: Optional[str] = None
+    photo_count: int = 0
+    #: Role of the vehicle on a photo; set only by ``get_photo_vehicles``.
+    photo_role: Optional[str] = None
+
+
+@dataclass
+class VehicleNumber:
+    """One historic fleet number with its validity period.
+
+    Dates are ISO-like strings ("2008", "2008-05", "2008-05-12") that compare
+    lexicographically; ``None`` means an open interval boundary.
+    """
+
+    id: int
+    vehicle_id: int
+    fleet_number: str
+    valid_from: Optional[str] = None
+    valid_to: Optional[str] = None
+    note: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

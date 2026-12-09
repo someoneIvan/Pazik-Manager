@@ -15,7 +15,9 @@ import sqlite3
 import threading
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+from .models import VEHICLE_STATUSES, VEHICLE_TYPES
+
+SCHEMA_VERSION = 4
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -94,6 +96,96 @@ CREATE TABLE IF NOT EXISTS photo_tags (
 CREATE INDEX IF NOT EXISTS idx_photo_tags_tag ON photo_tags(tag_id);
 """
 
+# v4: transport vehicles as first-class entities.  Kept out of ``_SCHEMA`` so
+# that both fresh and pre-v4 catalogues get it through the same migration.
+_VEHICLE_TYPES_SQL = ", ".join(f"'{t}'" for t in VEHICLE_TYPES)
+_VEHICLE_STATUSES_SQL = ", ".join(f"'{s}'" for s in VEHICLE_STATUSES)
+
+_VEHICLES_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS vehicle_models (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    vehicle_type TEXT NOT NULL DEFAULT 'other'
+                 CHECK (vehicle_type IN ({_VEHICLE_TYPES_SQL})),
+    manufacturer TEXT,
+    note         TEXT,
+    created_at   TEXT NOT NULL
+);
+-- The same name may exist for different types (a tram and a bus "T3"),
+-- so uniqueness is name + type.  py_lower makes Cyrillic case-insensitive.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_models_name_type
+    ON vehicle_models(py_lower(name), vehicle_type);
+
+CREATE TABLE IF NOT EXISTS depots (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    city       TEXT,
+    group_name TEXT,             -- parent holding, e.g. «Мосгортранс»
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_depots_name_city
+    ON depots(py_lower(name), py_lower(COALESCE(city, '')));
+
+CREATE TABLE IF NOT EXISTS vehicles (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_id        INTEGER REFERENCES vehicle_models(id) ON DELETE SET NULL,
+    depot_id        INTEGER REFERENCES depots(id)        ON DELETE SET NULL,
+    fleet_number    TEXT NOT NULL,
+    vin             TEXT,        -- serial/VIN: stable across renumbering
+    city            TEXT,
+    city_confirmed  INTEGER NOT NULL DEFAULT 0,
+    year_built      INTEGER,
+    year_withdrawn  INTEGER,     -- NULL = in service, -1 = withdrawn, year unknown
+    status          TEXT NOT NULL DEFAULT 'unknown'
+                    CHECK (status IN ({_VEHICLE_STATUSES_SQL})),
+    notes           TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT
+);
+-- Card identity: fleet number + depot (or city when no depot is known).
+-- "1234" in two depots are two vehicles; the same "1234" twice is a duplicate.
+-- The COALESCE anchor keeps unknown-city cards (0) apart from confirmed-city
+-- cards (-1); real depot ids are >= 1, so the ranges never collide.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_unique
+    ON vehicles(
+        py_lower(fleet_number),
+        COALESCE(depot_id, -city_confirmed),
+        py_lower(COALESCE(city, ''))
+    );
+CREATE INDEX IF NOT EXISTS idx_vehicles_vin   ON vehicles(vin);
+CREATE INDEX IF NOT EXISTS idx_vehicles_depot ON vehicles(depot_id);
+CREATE INDEX IF NOT EXISTS idx_vehicles_model ON vehicles(model_id);
+
+-- Historic fleet numbers (renumbering): the tram photographed as "0314" in
+-- 2008 and as "5314" today is one card with two validity periods.
+CREATE TABLE IF NOT EXISTS vehicle_numbers (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    vehicle_id   INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+    fleet_number TEXT NOT NULL,
+    valid_from   TEXT,           -- "2008", "2008-05", "2008-05-12"; compares as text
+    valid_to     TEXT,
+    note         TEXT,
+    CHECK (valid_from IS NULL OR valid_to IS NULL OR valid_from <= valid_to)
+);
+CREATE INDEX IF NOT EXISTS idx_vehicle_numbers_num
+    ON vehicle_numbers(py_lower(fleet_number));
+CREATE INDEX IF NOT EXISTS idx_vehicle_numbers_vehicle ON vehicle_numbers(vehicle_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicle_numbers_open
+    ON vehicle_numbers(vehicle_id, fleet_number, COALESCE(valid_to, '9999'));
+
+-- Photo <-> vehicle, many-to-many: a parade shot may show several units.
+-- ``role`` is the transport type shown (shares the VEHICLE_TYPES vocabulary),
+-- so urban and mainline rail photos are classified with the same mechanism.
+CREATE TABLE IF NOT EXISTS vehicle_photos (
+    photo_id   INTEGER NOT NULL REFERENCES photos(id)    ON DELETE CASCADE,
+    vehicle_id INTEGER NOT NULL REFERENCES vehicles(id)  ON DELETE CASCADE,
+    role       TEXT NOT NULL DEFAULT 'other'
+               CHECK (role IN ({_VEHICLE_TYPES_SQL})),
+    PRIMARY KEY (photo_id, vehicle_id)
+);
+CREATE INDEX IF NOT EXISTS idx_vehicle_photos_vehicle ON vehicle_photos(vehicle_id);
+"""
+
 #: Built-in tag categories, seeded on first run.  Names are localised for the
 #: target audience (transport photographers); users can freely add their own.
 #: (The shooting date is *not* a tag category — the gallery groups by date
@@ -128,7 +220,8 @@ class Database:
         # SQLite's built-in LOWER/LIKE only fold ASCII; register a Python
         # implementation so Cyrillic search is case-insensitive too.
         self.conn.create_function(
-            "py_lower", 1, lambda value: value.lower() if isinstance(value, str) else value
+            "py_lower", 1, lambda value: value.lower() if isinstance(value, str) else value,
+            deterministic=True,  # required for the expression indexes in v4
         )
         self._lock = threading.RLock()
         self._create_schema()
@@ -211,6 +304,10 @@ class Database:
             self.conn.execute(
                 "UPDATE photos SET geo_source = 'pending' WHERE geo_source IS NULL"
             )
+
+        # v4: vehicle cards, models, depots, number history and photo links.
+        if from_version <= 3 < to_version:
+            self.conn.executescript(_VEHICLES_SCHEMA)
 
     def _seed_builtin_categories(self) -> None:
         with self._lock:

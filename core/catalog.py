@@ -20,10 +20,16 @@ from . import paths
 from .database import Database
 from .geo import is_valid
 from .models import (
+    VEHICLE_STATUSES,
+    VEHICLE_TYPES,
+    Depot,
     Library,
     Photo,
     Tag,
     TagCategory,
+    Vehicle,
+    VehicleModel,
+    VehicleNumber,
     is_supported,
     now_iso,
 )
@@ -50,6 +56,7 @@ class PhotoQuery:
     camera_model: Optional[str] = None
     missing: Optional[bool] = None  # None = ignore, True/False = filter
     has_location: Optional[bool] = None  # None = ignore, True/False = filter
+    vehicle_id: Optional[int] = None  # photos linked to this vehicle card
     limit: Optional[int] = None
     offset: int = 0
 
@@ -353,6 +360,13 @@ class Catalog:
                 "NOT EXISTS (SELECT 1 FROM photo_tags pt WHERE pt.photo_id = p.id)"
             )
 
+        if query.vehicle_id is not None:
+            where.append(
+                "EXISTS (SELECT 1 FROM vehicle_photos vp "
+                "WHERE vp.photo_id = p.id AND vp.vehicle_id = ?)"
+            )
+            params.append(query.vehicle_id)
+
         if query.tag_ids:
             placeholders = ", ".join("?" for _ in query.tag_ids)
             if query.tag_match == "all":
@@ -525,6 +539,16 @@ class Catalog:
             ):
                 tag_ids.add(int(t["tag_id"]))
 
+            # Same for vehicle links: collect before the cascade deletes them.
+            vehicle_links = [
+                (int(v["vehicle_id"]), v["role"])
+                for v in self.db.query(
+                    f"SELECT vehicle_id, role FROM vehicle_photos "
+                    f"WHERE photo_id IN ({id_placeholders})",
+                    group_ids,
+                )
+            ]
+
             # Fill null metadata on the survivor from any sibling that has it.
             updates: dict[str, object] = {}
             for column in meta_fields:
@@ -565,6 +589,12 @@ class Catalog:
                 self.db.executemany(
                     "INSERT OR IGNORE INTO photo_tags(photo_id, tag_id) VALUES (?, ?)",
                     [(keep_id, tid) for tid in tag_ids],
+                )
+            if vehicle_links:
+                self.db.executemany(
+                    "INSERT OR IGNORE INTO vehicle_photos(photo_id, vehicle_id, role) "
+                    "VALUES (?, ?, ?)",
+                    [(keep_id, vid, role) for vid, role in vehicle_links],
                 )
             # Only clear "missing" if the image is actually present somewhere.
             if any(not r["is_missing"] for r in group):
@@ -793,6 +823,351 @@ class Catalog:
         )
         return [int(r["photo_id"]) for r in rows]
 
+    # -- vehicle models ----------------------------------------------------
+    def create_vehicle_model(
+        self,
+        name: str,
+        vehicle_type: str = "other",
+        manufacturer: str | None = None,
+        note: str | None = None,
+    ) -> VehicleModel:
+        name = name.strip()
+        if not name:
+            raise ValueError("model name must not be empty")
+        if vehicle_type not in VEHICLE_TYPES:
+            raise ValueError(f"unknown vehicle type: {vehicle_type!r}")
+        # Reuse an existing model with the same name and type, if any.
+        existing = self.db.query_one(
+            "SELECT id FROM vehicle_models "
+            "WHERE py_lower(name) = ? AND vehicle_type = ?",
+            (name.lower(), vehicle_type),
+        )
+        if existing:
+            return self.get_vehicle_model(int(existing["id"]))
+        cur = self.db.execute(
+            "INSERT INTO vehicle_models(name, vehicle_type, manufacturer, note, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (name, vehicle_type, manufacturer, note, now_iso()),
+        )
+        self.db.commit()
+        return self.get_vehicle_model(int(cur.lastrowid))
+
+    def get_vehicle_model(self, model_id: int) -> VehicleModel:
+        r = self.db.query_one("SELECT * FROM vehicle_models WHERE id = ?", (model_id,))
+        if r is None:
+            raise KeyError(f"vehicle model {model_id} not found")
+        return _row_to_vehicle_model(r)
+
+    def list_vehicle_models(self, vehicle_type: str | None = None) -> list[VehicleModel]:
+        sql = (
+            "SELECT m.*, "
+            "  (SELECT COUNT(*) FROM vehicles v WHERE v.model_id = m.id) AS vehicle_count "
+            "FROM vehicle_models m"
+        )
+        params: tuple = ()
+        if vehicle_type is not None:
+            sql += " WHERE m.vehicle_type = ?"
+            params = (vehicle_type,)
+        sql += " ORDER BY m.name"
+        return [_row_to_vehicle_model(r) for r in self.db.query(sql, params)]
+
+    def update_vehicle_model(self, model_id: int, **fields) -> None:
+        self._update_fields(
+            "vehicle_models", model_id, fields,
+            allowed={"name", "vehicle_type", "manufacturer", "note"},
+        )
+
+    def delete_vehicle_model(self, model_id: int) -> None:
+        # Vehicles keep their card; model_id becomes NULL (ON DELETE SET NULL).
+        self.db.execute("DELETE FROM vehicle_models WHERE id = ?", (model_id,))
+        self.db.commit()
+
+    # -- depots --------------------------------------------------------------
+    def create_depot(
+        self,
+        name: str,
+        city: str | None = None,
+        group_name: str | None = None,
+    ) -> Depot:
+        name = name.strip()
+        if not name:
+            raise ValueError("depot name must not be empty")
+        existing = self.db.query_one(
+            "SELECT id FROM depots WHERE py_lower(name) = ? "
+            "AND py_lower(COALESCE(city, '')) = ?",
+            (name.lower(), (city or "").lower()),
+        )
+        if existing:
+            return self.get_depot(int(existing["id"]))
+        cur = self.db.execute(
+            "INSERT INTO depots(name, city, group_name, created_at) VALUES (?, ?, ?, ?)",
+            (name, city, group_name, now_iso()),
+        )
+        self.db.commit()
+        return self.get_depot(int(cur.lastrowid))
+
+    def get_depot(self, depot_id: int) -> Depot:
+        r = self.db.query_one("SELECT * FROM depots WHERE id = ?", (depot_id,))
+        if r is None:
+            raise KeyError(f"depot {depot_id} not found")
+        return _row_to_depot(r)
+
+    def list_depots(self) -> list[Depot]:
+        rows = self.db.query(
+            "SELECT d.*, "
+            "  (SELECT COUNT(*) FROM vehicles v WHERE v.depot_id = d.id) AS vehicle_count "
+            "FROM depots d ORDER BY d.group_name, d.name"
+        )
+        return [_row_to_depot(r) for r in rows]
+
+    def update_depot(self, depot_id: int, **fields) -> None:
+        self._update_fields(
+            "depots", depot_id, fields, allowed={"name", "city", "group_name"}
+        )
+
+    def delete_depot(self, depot_id: int) -> None:
+        # Vehicles keep their card; depot_id becomes NULL (ON DELETE SET NULL).
+        self.db.execute("DELETE FROM depots WHERE id = ?", (depot_id,))
+        self.db.commit()
+
+    # -- vehicles ------------------------------------------------------------
+    def create_vehicle(
+        self,
+        fleet_number: str,
+        model_id: int | None = None,
+        depot_id: int | None = None,
+        vin: str | None = None,
+        city: str | None = None,
+        city_confirmed: bool = False,
+        year_built: int | None = None,
+        year_withdrawn: int | None = None,
+        status: str = "unknown",
+        notes: str | None = None,
+    ) -> Vehicle:
+        fleet_number = fleet_number.strip()
+        if not fleet_number:
+            raise ValueError("fleet number must not be empty")
+        if status not in VEHICLE_STATUSES:
+            raise ValueError(f"unknown vehicle status: {status!r}")
+        # Same identity key as the idx_vehicles_unique index: reuse the card
+        # instead of failing when the number + depot/city already exists.
+        existing = self.db.query_one(
+            "SELECT id FROM vehicles WHERE py_lower(fleet_number) = ? "
+            "AND COALESCE(depot_id, -city_confirmed) = ? "
+            "AND py_lower(COALESCE(city, '')) = ?",
+            (
+                fleet_number.lower(),
+                depot_id if depot_id is not None else -int(city_confirmed),
+                (city or "").lower(),
+            ),
+        )
+        if existing:
+            return self.get_vehicle(int(existing["id"]))
+        cur = self.db.execute(
+            "INSERT INTO vehicles(model_id, depot_id, fleet_number, vin, city, "
+            "city_confirmed, year_built, year_withdrawn, status, notes, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                model_id, depot_id, fleet_number, vin, city,
+                1 if city_confirmed else 0,
+                year_built, year_withdrawn, status, notes, now_iso(),
+            ),
+        )
+        self.db.commit()
+        return self.get_vehicle(int(cur.lastrowid))
+
+    _VEHICLE_SELECT = (
+        "SELECT v.*, m.name AS model_name, d.name AS depot_name, "
+        "  (SELECT COUNT(*) FROM vehicle_photos vp WHERE vp.vehicle_id = v.id) "
+        "    AS photo_count "
+        "FROM vehicles v "
+        "LEFT JOIN vehicle_models m ON m.id = v.model_id "
+        "LEFT JOIN depots d ON d.id = v.depot_id"
+    )
+
+    def get_vehicle(self, vehicle_id: int) -> Vehicle:
+        r = self.db.query_one(self._VEHICLE_SELECT + " WHERE v.id = ?", (vehicle_id,))
+        if r is None:
+            raise KeyError(f"vehicle {vehicle_id} not found")
+        return _row_to_vehicle(r)
+
+    def list_vehicles(
+        self,
+        depot_id: int | None = None,
+        model_id: int | None = None,
+        text: str | None = None,
+    ) -> list[Vehicle]:
+        """List vehicle cards, optionally filtered by depot/model or a free-text
+        search over number (including historic numbers), VIN, model, depot, city.
+        """
+        where: list[str] = []
+        params: list = []
+        if depot_id is not None:
+            where.append("v.depot_id = ?")
+            params.append(depot_id)
+        if model_id is not None:
+            where.append("v.model_id = ?")
+            params.append(model_id)
+        if text and text.strip():
+            needle = f"%{text.strip().lower()}%"
+            where.append(
+                "("
+                "py_lower(v.fleet_number) LIKE ? OR py_lower(v.vin) LIKE ? OR "
+                "py_lower(v.city) LIKE ? OR py_lower(m.name) LIKE ? OR "
+                "py_lower(d.name) LIKE ? OR py_lower(d.group_name) LIKE ? OR "
+                "EXISTS (SELECT 1 FROM vehicle_numbers vn "
+                "WHERE vn.vehicle_id = v.id AND py_lower(vn.fleet_number) LIKE ?)"
+                ")"
+            )
+            params.extend([needle] * 7)
+        sql = self._VEHICLE_SELECT
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY v.fleet_number"
+        return [_row_to_vehicle(r) for r in self.db.query(sql, tuple(params))]
+
+    def update_vehicle(self, vehicle_id: int, **fields) -> None:
+        self._update_fields(
+            "vehicles", vehicle_id, fields,
+            allowed={
+                "model_id", "depot_id", "fleet_number", "vin", "city",
+                "city_confirmed", "year_built", "year_withdrawn", "status", "notes",
+            },
+        )
+        self.db.execute(
+            "UPDATE vehicles SET updated_at = ? WHERE id = ?",
+            (now_iso(), vehicle_id),
+        )
+        self.db.commit()
+
+    def delete_vehicle(self, vehicle_id: int) -> None:
+        # vehicle_photos and vehicle_numbers rows cascade away.
+        self.db.execute("DELETE FROM vehicles WHERE id = ?", (vehicle_id,))
+        self.db.commit()
+
+    def _update_fields(
+        self, table: str, row_id: int, fields: dict, allowed: set[str]
+    ) -> None:
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Unknown {table} column(s): {', '.join(sorted(unknown))}")
+        if "vehicle_type" in fields and fields["vehicle_type"] not in VEHICLE_TYPES:
+            raise ValueError(f"unknown vehicle type: {fields['vehicle_type']!r}")
+        if "status" in fields and fields["status"] not in VEHICLE_STATUSES:
+            raise ValueError(f"unknown vehicle status: {fields['status']!r}")
+        if not fields:
+            return
+        cols = ", ".join(f"{k} = ?" for k in fields)
+        self.db.execute(
+            f"UPDATE {table} SET {cols} WHERE id = ?", (*fields.values(), row_id)
+        )
+        self.db.commit()
+
+    # -- historic fleet numbers ---------------------------------------------
+    def add_vehicle_number(
+        self,
+        vehicle_id: int,
+        fleet_number: str,
+        valid_from: str | None = None,
+        valid_to: str | None = None,
+        note: str | None = None,
+    ) -> VehicleNumber:
+        fleet_number = fleet_number.strip()
+        if not fleet_number:
+            raise ValueError("fleet number must not be empty")
+        cur = self.db.execute(
+            "INSERT INTO vehicle_numbers(vehicle_id, fleet_number, valid_from, valid_to, note) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (vehicle_id, fleet_number, valid_from, valid_to, note),
+        )
+        self.db.commit()
+        r = self.db.query_one(
+            "SELECT * FROM vehicle_numbers WHERE id = ?", (int(cur.lastrowid),)
+        )
+        return _row_to_vehicle_number(r)
+
+    def list_vehicle_numbers(self, vehicle_id: int) -> list[VehicleNumber]:
+        rows = self.db.query(
+            "SELECT * FROM vehicle_numbers WHERE vehicle_id = ? "
+            "ORDER BY COALESCE(valid_from, '')",
+            (vehicle_id,),
+        )
+        return [_row_to_vehicle_number(r) for r in rows]
+
+    # -- photo <-> vehicle ---------------------------------------------------
+    def _default_photo_role(self, vehicle_id: int) -> str:
+        """Role defaults to the vehicle model's type, else ``other``."""
+        r = self.db.query_one(
+            "SELECT m.vehicle_type FROM vehicles v "
+            "JOIN vehicle_models m ON m.id = v.model_id WHERE v.id = ?",
+            (vehicle_id,),
+        )
+        return r["vehicle_type"] if r else "other"
+
+    def add_vehicle_to_photo(
+        self, photo_id: int, vehicle_id: int, role: str | None = None
+    ) -> None:
+        role = role or self._default_photo_role(vehicle_id)
+        if role not in VEHICLE_TYPES:
+            raise ValueError(f"unknown photo role: {role!r}")
+        self.db.execute(
+            "INSERT OR REPLACE INTO vehicle_photos(photo_id, vehicle_id, role) "
+            "VALUES (?, ?, ?)",
+            (photo_id, vehicle_id, role),
+        )
+        self.db.commit()
+
+    def remove_vehicle_from_photo(self, photo_id: int, vehicle_id: int) -> None:
+        self.db.execute(
+            "DELETE FROM vehicle_photos WHERE photo_id = ? AND vehicle_id = ?",
+            (photo_id, vehicle_id),
+        )
+        self.db.commit()
+
+    def set_photo_vehicles(
+        self, photo_id: int, assignments: Iterable[tuple[int, str | None]]
+    ) -> None:
+        """Replace the full vehicle set of a photo.
+
+        *assignments* is an iterable of ``(vehicle_id, role)`` pairs; a ``None``
+        role falls back to the model's vehicle type.
+        """
+        self.db.execute("DELETE FROM vehicle_photos WHERE photo_id = ?", (photo_id,))
+        rows = []
+        for vehicle_id, role in assignments:
+            role = role or self._default_photo_role(vehicle_id)
+            if role not in VEHICLE_TYPES:
+                raise ValueError(f"unknown photo role: {role!r}")
+            rows.append((photo_id, vehicle_id, role))
+        if rows:
+            self.db.executemany(
+                "INSERT OR REPLACE INTO vehicle_photos(photo_id, vehicle_id, role) "
+                "VALUES (?, ?, ?)",
+                rows,
+            )
+        self.db.commit()
+
+    def get_photo_vehicles(self, photo_id: int) -> list[Vehicle]:
+        rows = self.db.query(
+            self._VEHICLE_SELECT.replace(
+                "SELECT v.*,", "SELECT v.*, vp.role AS photo_role,"
+            )
+            + " JOIN vehicle_photos vp ON vp.vehicle_id = v.id WHERE vp.photo_id = ? "
+              "ORDER BY v.fleet_number",
+            (photo_id,),
+        )
+        return [_row_to_vehicle(r) for r in rows]
+
+    def photos_for_vehicle(self, vehicle_id: int) -> list[Photo]:
+        rows = self.db.query(
+            "SELECT p.* FROM photos p "
+            "JOIN vehicle_photos vp ON vp.photo_id = p.id "
+            "WHERE vp.vehicle_id = ? "
+            "ORDER BY (p.date_taken IS NULL), p.date_taken DESC, p.file_name",
+            (vehicle_id,),
+        )
+        return [_row_to_photo(r) for r in rows]
+
 
 # sqlite3.Row is only referenced for typing.
 
@@ -824,6 +1199,63 @@ def _row_to_photo(r: sqlite3.Row) -> Photo:
         latitude=r["latitude"],
         longitude=r["longitude"],
         geo_source=r["geo_source"],
+    )
+
+
+def _row_to_vehicle_model(r: sqlite3.Row) -> VehicleModel:
+    return VehicleModel(
+        id=r["id"],
+        name=r["name"],
+        vehicle_type=r["vehicle_type"],
+        manufacturer=r["manufacturer"],
+        note=r["note"],
+        created_at=r["created_at"],
+        vehicle_count=r["vehicle_count"] if "vehicle_count" in r.keys() else 0,
+    )
+
+
+def _row_to_depot(r: sqlite3.Row) -> Depot:
+    return Depot(
+        id=r["id"],
+        name=r["name"],
+        city=r["city"],
+        group_name=r["group_name"],
+        created_at=r["created_at"],
+        vehicle_count=r["vehicle_count"] if "vehicle_count" in r.keys() else 0,
+    )
+
+
+def _row_to_vehicle(r: sqlite3.Row) -> Vehicle:
+    keys = r.keys()
+    return Vehicle(
+        id=r["id"],
+        fleet_number=r["fleet_number"],
+        model_id=r["model_id"],
+        depot_id=r["depot_id"],
+        vin=r["vin"],
+        city=r["city"],
+        city_confirmed=bool(r["city_confirmed"]),
+        year_built=r["year_built"],
+        year_withdrawn=r["year_withdrawn"],
+        status=r["status"],
+        notes=r["notes"],
+        created_at=r["created_at"],
+        updated_at=r["updated_at"],
+        model_name=r["model_name"] if "model_name" in keys else None,
+        depot_name=r["depot_name"] if "depot_name" in keys else None,
+        photo_count=r["photo_count"] if "photo_count" in keys else 0,
+        photo_role=r["photo_role"] if "photo_role" in keys else None,
+    )
+
+
+def _row_to_vehicle_number(r: sqlite3.Row) -> VehicleNumber:
+    return VehicleNumber(
+        id=r["id"],
+        vehicle_id=r["vehicle_id"],
+        fleet_number=r["fleet_number"],
+        valid_from=r["valid_from"],
+        valid_to=r["valid_to"],
+        note=r["note"],
     )
 
 

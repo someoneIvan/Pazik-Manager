@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from core.database import Database, _SCHEMA
+from core.database import SCHEMA_VERSION, Database, _SCHEMA
 
 
 def test_v2_database_gains_geotag_columns(tmp_path):
@@ -40,6 +40,6 @@ def test_v2_database_gains_geotag_columns(tmp_path):
     db.close()
 
     assert {"latitude", "longitude", "geo_source"} <= columns
-    assert version == 3
+    assert version == SCHEMA_VERSION
     # Existing photos are queued for a one-time EXIF location read.
     assert geo_source == "pending"
