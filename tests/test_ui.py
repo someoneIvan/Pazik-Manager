@@ -157,6 +157,31 @@ def test_gallery_grid_wraps_same_day_photos_below_header(qapp, populated):
     gallery.close()
 
 
+def test_gallery_space_opens_selected_photo(qapp, populated):
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+
+    from ui.gallery import Gallery
+
+    photos = populated.search(PhotoQuery())
+    gallery = Gallery()
+    gallery.show()
+    gallery.set_photos(photos)
+    qapp.processEvents()
+
+    opened = []
+    gallery.photo_activated.connect(opened.append)
+
+    QTest.keyClick(gallery, Qt.Key.Key_Space)
+    assert opened == []
+
+    gallery.select_photo_id(photos[0].id)
+    gallery.setFocus()
+    QTest.keyClick(gallery, Qt.Key.Key_Space)
+    assert opened == [photos[0].id]
+    gallery.close()
+
+
 def test_date_group_label_relative_days(qapp):
     import datetime as dt
 

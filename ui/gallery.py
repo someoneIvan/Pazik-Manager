@@ -288,7 +288,7 @@ class Gallery(QListWidget):
     """Icon-mode list that displays photo thumbnails in a flowing grid."""
 
     photo_selected = pyqtSignal(int)      # single click / keyboard selection
-    photo_activated = pyqtSignal(int)     # double click / Enter
+    photo_activated = pyqtSignal(int)     # double click / Enter / Space
     context_action = pyqtSignal(str, int)  # action name, photo id
 
     def __init__(self, parent: Optional[QWidget] = None):
@@ -474,6 +474,15 @@ class Gallery(QListWidget):
         if 0 <= row < len(self._photo_ids):
             return self._photo_ids[row]
         return None
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if event.key() == Qt.Key.Key_Space:
+            item = self.currentItem()
+            if item is not None:
+                self._on_activated(item)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     # -- signals -----------------------------------------------------------
     def _on_selection_changed(self) -> None:
