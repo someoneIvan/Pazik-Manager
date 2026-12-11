@@ -412,6 +412,176 @@ class VehicleCardDialog(_ThemedDialog):
         super().accept()
 
 
+class DepotManagerDialog(_ThemedDialog):
+    """Create, rename and delete depots together with their group and city."""
+
+    def __init__(self, catalog: Catalog, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.catalog = catalog
+        self.changed = False
+        self._current_id: Optional[int] = None
+        self.setWindowTitle("Депо и города")
+        self.resize(560, 540)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 16, 16, 16)
+        root.setSpacing(12)
+
+        card, card_layout = _card(
+            "Депо и города",
+            "Парк или предприятие, его группа (например, Мосгортранс) и город. "
+            "Переименование и удаление сохраняют карточки техники.",
+        )
+
+        self.list = QListWidget()
+        self.list.setObjectName("VehicleNumbers")
+        self.list.itemSelectionChanged.connect(self._on_select)
+        card_layout.addWidget(self.list, 1)
+
+        form = QGridLayout()
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(10)
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("Например, 5-й автобусный парк")
+        self.group_edit = QLineEdit()
+        self.group_edit.setPlaceholderText("Например, Мосгортранс")
+        self.city_edit = QLineEdit()
+        self.city_edit.setPlaceholderText("Например, Москва")
+        form.addLayout(_field("Название депо", self.name_edit), 0, 0, 1, 2)
+        form.addLayout(_field("Группа / предприятие", self.group_edit), 1, 0)
+        form.addLayout(_field("Город", self.city_edit), 1, 1)
+        form.setColumnStretch(0, 1)
+        form.setColumnStretch(1, 1)
+        card_layout.addLayout(form)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.new_btn = QPushButton("+ Новое депо")
+        self.new_btn.setObjectName("Ghost")
+        self.new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.new_btn.clicked.connect(self._on_new)
+        actions.addWidget(self.new_btn)
+        self.delete_btn = QPushButton("Удалить")
+        self.delete_btn.setObjectName("Ghost")
+        self.delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.delete_btn.clicked.connect(self._on_delete)
+        actions.addWidget(self.delete_btn)
+        actions.addStretch(1)
+        self.save_btn = QPushButton("Сохранить")
+        self.save_btn.setObjectName("Primary")
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_btn.clicked.connect(self._on_save)
+        actions.addWidget(self.save_btn)
+        card_layout.addLayout(actions)
+
+        root.addWidget(card, 1)
+
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        close_btn = QPushButton("Закрыть")
+        close_btn.setObjectName("Ghost")
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        root.addLayout(footer)
+
+        self.reload()
+
+    @staticmethod
+    def _depot_title(depot) -> str:
+        title = f"{depot.group_name} · {depot.name}" if depot.group_name else depot.name
+        if depot.city:
+            title += f" ({depot.city})"
+        if depot.vehicle_count:
+            title += f" — {depot.vehicle_count} ед."
+        return title
+
+    def reload(self, keep_id: Optional[int] = None) -> None:
+        if keep_id is None:
+            keep_id = self._current_id
+        self.list.blockSignals(True)
+        self.list.clear()
+        selected_row = -1
+        for row, depot in enumerate(self.catalog.list_depots()):
+            item = QListWidgetItem(self._depot_title(depot))
+            item.setData(Qt.ItemDataRole.UserRole, depot.id)
+            self.list.addItem(item)
+            if depot.id == keep_id:
+                selected_row = row
+        self.list.blockSignals(False)
+        if selected_row >= 0:
+            self.list.setCurrentRow(selected_row)
+        else:
+            self._on_new()
+
+    def _on_select(self) -> None:
+        item = self.list.currentItem()
+        if item is None:
+            return
+        depot = self.catalog.get_depot(int(item.data(Qt.ItemDataRole.UserRole)))
+        self._current_id = depot.id
+        self.name_edit.setText(depot.name)
+        self.group_edit.setText(depot.group_name or "")
+        self.city_edit.setText(depot.city or "")
+        self.delete_btn.setEnabled(True)
+
+    def _on_new(self) -> None:
+        self.list.blockSignals(True)
+        self.list.clearSelection()
+        self.list.setCurrentRow(-1)
+        self.list.blockSignals(False)
+        self._current_id = None
+        self.name_edit.clear()
+        self.group_edit.clear()
+        self.city_edit.clear()
+        self.delete_btn.setEnabled(False)
+        self.name_edit.setFocus()
+
+    def _on_save(self) -> None:
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Депо и города", "Укажите название депо.")
+            self.name_edit.setFocus()
+            return
+        city = self.city_edit.text().strip() or None
+        group = self.group_edit.text().strip() or None
+        if self._current_id is None:
+            for depot in self.catalog.list_depots():
+                if (
+                    depot.name.casefold() == name.casefold()
+                    and (depot.city or "").casefold() == (city or "").casefold()
+                ):
+                    self._current_id = depot.id
+                    break
+        if self._current_id is None:
+            depot = self.catalog.create_depot(name, city=city, group_name=group)
+            self._current_id = depot.id
+        else:
+            self.catalog.update_depot(
+                self._current_id, name=name, city=city, group_name=group
+            )
+        self.changed = True
+        self.reload(keep_id=self._current_id)
+
+    def _on_delete(self) -> None:
+        if self._current_id is None:
+            return
+        depot = self.catalog.get_depot(self._current_id)
+        confirm = QMessageBox.question(
+            self,
+            "Удалить депо",
+            f"Удалить «{depot.name}»?\n\n"
+            f"Карточки техники ({depot.vehicle_count} ед.) останутся без привязки к парку.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        self.catalog.delete_depot(depot.id)
+        self.changed = True
+        self.reload(keep_id=None)
+
+
 class VehicleAssignDialog(_ThemedDialog):
     """Link vehicles to a photo, with search and selection across depots."""
 

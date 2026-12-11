@@ -153,8 +153,6 @@ class Sidebar(GlassSurface):
     vehicle_selected = pyqtSignal(int)
     section_selected = pyqtSignal(str)   # "all" | "map" | "untagged" | "missing"
 
-    add_library_requested = pyqtSignal()
-    manage_tags_requested = pyqtSignal()
     add_vehicle_requested = pyqtSignal()
     edit_vehicle_requested = pyqtSignal(int)
     delete_vehicle_requested = pyqtSignal(int)
@@ -176,43 +174,8 @@ class Sidebar(GlassSurface):
         self._selected_payload: Optional[tuple] = None
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(10, 9, 10, 10)
+        root.setContentsMargins(10, 10, 10, 10)
         root.setSpacing(6)
-
-        header = QHBoxLayout()
-        header.setContentsMargins(2, 1, 0, 1)
-        header.setSpacing(2)
-        header.addStretch(1)
-
-        self.add_library_btn = QPushButton()
-        self.add_library_btn.setObjectName("PanelIconButton")
-        self.add_library_btn.setIconSize(QSize(14, 14))
-        self.add_library_btn.setFixedSize(26, 26)
-        self.add_library_btn.setToolTip("Добавить папку в библиотеку")
-        self.add_library_btn.setAccessibleName("Добавить папку в библиотеку")
-        self.add_library_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_library_btn.clicked.connect(self.add_library_requested.emit)
-        header.addWidget(self.add_library_btn)
-
-        self.manage_btn = QPushButton()
-        self.manage_btn.setObjectName("PanelIconButton")
-        self.manage_btn.setIconSize(QSize(14, 14))
-        self.manage_btn.setFixedSize(26, 26)
-        self.manage_btn.setToolTip("Менеджер тегов")
-        self.manage_btn.setAccessibleName("Менеджер тегов")
-        self.manage_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.manage_btn.clicked.connect(self.manage_tags_requested.emit)
-        header.addWidget(self.manage_btn)
-
-        self.add_vehicle_btn = QPushButton("+")
-        self.add_vehicle_btn.setObjectName("PanelIconButton")
-        self.add_vehicle_btn.setFixedSize(26, 26)
-        self.add_vehicle_btn.setToolTip("Новая карточка техники")
-        self.add_vehicle_btn.setAccessibleName("Новая карточка техники")
-        self.add_vehicle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_vehicle_btn.clicked.connect(self.add_vehicle_requested.emit)
-        header.addWidget(self.add_vehicle_btn)
-        root.addLayout(header)
 
         self.search = QLineEdit()
         self.search.setObjectName("SidebarSearch")
@@ -279,8 +242,6 @@ class Sidebar(GlassSurface):
 
     def _refresh_button_icons(self) -> None:
         pal = theme_manager().palette
-        self.add_library_btn.setIcon(icons.folder_plus_icon(pal.muted))
-        self.manage_btn.setIcon(icons.tag_icon(pal.muted))
         self._search_action.setIcon(icons.search_icon(pal.muted))
         self._clear_search_action.setIcon(icons.clear_icon(pal.muted))
 

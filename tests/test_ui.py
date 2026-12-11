@@ -556,7 +556,7 @@ def test_menu_structure_library_actions_and_panel_toggles(qapp, populated):
     qapp.processEvents()
 
     titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
-    assert titles == ["Файл", "Правка", "Библиотека", "Просмотр", "Теги", "Техника", "Справка"]
+    assert titles == ["Файл", "Правка", "Библиотека", "Просмотр", "Управление", "Справка"]
 
     help_menu = window.menuBar().actions()[-1].menu()
     help_texts = [action.text() for action in help_menu.actions() if action.text()]

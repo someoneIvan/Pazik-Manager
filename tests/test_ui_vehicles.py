@@ -78,6 +78,32 @@ def test_vehicle_card_dialog_creates_model_depot_and_history(qapp, populated):
     assert populated.list_vehicle_numbers(vehicle.id) == []
 
 
+def test_depot_manager_dialog_edits_and_creates_depots(qapp, populated):
+    from ui.vehicle_editor import DepotManagerDialog
+
+    depot = populated.create_depot("Парк №1", city="Москва", group_name="Мосгортранс")
+    vehicle = populated.create_vehicle("1234", depot_id=depot.id)
+
+    dialog = DepotManagerDialog(populated)
+    assert dialog.list.count() == 1
+    dialog.list.setCurrentRow(0)
+    dialog.name_edit.setText("Парк №5")
+    dialog.city_edit.setText("Санкт-Петербург")
+    dialog._on_save()
+
+    assert populated.get_depot(depot.id).name == "Парк №5"
+    assert populated.get_vehicle(vehicle.id).depot_name == "Парк №5"
+    assert dialog.changed is True
+
+    dialog._on_new()
+    dialog.name_edit.setText("Трамвайный парк")
+    dialog.city_edit.setText("Казань")
+    dialog._on_save()
+    assert dialog.list.count() == 2
+    assert {d.name for d in populated.list_depots()} == {"Парк №5", "Трамвайный парк"}
+    dialog.close()
+
+
 def test_vehicle_assign_dialog_links_and_preserves_roles(qapp, populated):
     from core.catalog import PhotoQuery
     from ui.vehicle_editor import VehicleAssignDialog

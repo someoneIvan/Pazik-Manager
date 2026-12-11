@@ -66,7 +66,12 @@ from .photo_info import PhotoInfo
 from .settings_dialog import SettingsDialog
 from .sidebar import Sidebar
 from .tag_editor import TagManagerDialog
-from .vehicle_editor import VehicleAssignDialog, VehicleCardDialog, vehicle_label
+from .vehicle_editor import (
+    DepotManagerDialog,
+    VehicleAssignDialog,
+    VehicleCardDialog,
+    vehicle_label,
+)
 from .theme import (
     IconProvider,
     RADIUS_CARD,
@@ -152,8 +157,6 @@ class MainWindow(QMainWindow):
         self.sidebar.tag_selected.connect(self._on_tag_selected)
         self.sidebar.vehicle_selected.connect(self._on_vehicle_selected)
         self.sidebar.section_selected.connect(self._on_section_selected)
-        self.sidebar.add_library_requested.connect(self.add_library)
-        self.sidebar.manage_tags_requested.connect(self.open_tag_manager)
         self.sidebar.add_vehicle_requested.connect(self.add_vehicle_card)
         self.sidebar.edit_vehicle_requested.connect(self.edit_vehicle_card)
         self.sidebar.delete_vehicle_requested.connect(self.delete_vehicle_card)
@@ -222,26 +225,6 @@ class MainWindow(QMainWindow):
         self.add_btn.installEventFilter(self)
         self.add_btn.clicked.connect(self.add_library)
         top_h.addWidget(self.add_btn)
-
-        self.settings_btn = QPushButton()
-        self.settings_btn.setObjectName("IconButton")
-        self.settings_btn.setIconSize(QSize(16, 16))
-        self.settings_btn.setFixedSize(36, 36)
-        self.settings_btn.setToolTip("Настройки оформления (Ctrl+,)")
-        self.settings_btn.setAccessibleName("Настройки оформления")
-        self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_btn.clicked.connect(self.open_settings)
-        top_h.addWidget(self.settings_btn)
-
-        self.fullscreen_btn = QPushButton()
-        self.fullscreen_btn.setObjectName("IconButton")
-        self.fullscreen_btn.setIconSize(QSize(16, 16))
-        self.fullscreen_btn.setFixedSize(36, 36)
-        self.fullscreen_btn.setToolTip("Полноэкранный режим (F11)")
-        self.fullscreen_btn.setAccessibleName("Полноэкранный режим")
-        self.fullscreen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.fullscreen_btn.clicked.connect(self.toggle_fullscreen)
-        top_h.addWidget(self.fullscreen_btn)
 
         # --- gallery ------------------------------------------------------
         self.gallery = Gallery()
@@ -468,24 +451,24 @@ class MainWindow(QMainWindow):
             theme_menu.addAction(action)
         self._refresh_theme_actions()
 
-        # --- Tags -----------------------------------------------------------
-        tags_menu = self.menuBar().addMenu("&Теги")
-        tags_menu.addAction(
+        # --- Management: tags, vehicles, depots and cities -------------------
+        manage_menu = self.menuBar().addMenu("&Управление")
+        manage_menu.addAction(
             self._action("Менеджер тегов…", self.open_tag_manager, QKeySequence("Ctrl+T"))
         )
-
-        # --- Vehicles ---------------------------------------------------------
-        vehicles_menu = self.menuBar().addMenu("Т&ехника")
-        vehicles_menu.addAction(
-            self._action("Новая карточка…", self.add_vehicle_card)
+        manage_menu.addSeparator()
+        manage_menu.addAction(
+            self._action("Новая карточка техники…", self.add_vehicle_card)
         )
-        vehicles_menu.addAction(
+        manage_menu.addAction(
             self._action(
                 "Привязать технику к фото…",
                 self._assign_vehicles_current,
                 QKeySequence("Ctrl+Shift+V"),
             )
         )
+        manage_menu.addSeparator()
+        manage_menu.addAction(self._action("Депо и города…", self.open_depot_manager))
 
         # --- Help: legal links live in the About dialog, not in the menu ----
         help_menu = self.menuBar().addMenu("&Справка")
@@ -582,8 +565,6 @@ class MainWindow(QMainWindow):
         self._search_icon_action.setIcon(icons.search_icon(palette.muted))
         self._clear_action.setIcon(icons.clear_icon(palette.muted))
         self._refresh_primary_icon(palette)
-        self.settings_btn.setIcon(icons.settings_icon(palette.text))
-        self.fullscreen_btn.setIcon(icons.fullscreen_icon(palette.text))
         if self._is_scanning():
             self.rescan_btn.setIcon(icons.stop_icon(palette.danger))
         else:
@@ -781,6 +762,14 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.sidebar.reload(keep_selection=True)
         self._refresh_gallery()
+
+    def open_depot_manager(self) -> None:
+        dialog = DepotManagerDialog(self.catalog, self)
+        dialog.exec()
+        if dialog.changed:
+            self.sidebar.reload(keep_selection=True)
+            if self.gallery.selected_photo_id() is not None:
+                self._on_photo_selected(self.gallery.selected_photo_id())
 
     # -------------------------------------------------------------- vehicles
     def add_vehicle_card(self) -> None:
