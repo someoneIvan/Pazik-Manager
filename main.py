@@ -1,7 +1,7 @@
 """Pazik Manager — entry point.
 
 Usage:
-    python main.py              # launch in full-screen mode
+    python main.py              # launch maximized
     python main.py --windowed   # launch in a normal resizable window
 
 Run ``python -m pytest`` to execute the test-suite.
@@ -152,11 +152,11 @@ def main(argv: list[str] | None = None) -> int:
 
     window = MainWindow(catalog)
 
-    # Launch full-screen by default; --windowed is handy for development.
+    # Launch maximized by default; --windowed is handy for development.
     if windowed:
         window.show()
     else:
-        window.showFullScreen()
+        window.showMaximized()
 
     return app.exec()
 

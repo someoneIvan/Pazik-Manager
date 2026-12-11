@@ -63,6 +63,32 @@ def test_main_window_smoke(qapp, populated):
     window.close()
 
 
+def test_main_window_fullscreen_restores_maximized(qapp, populated):
+    from ui.main_window import MainWindow
+
+    window = MainWindow(populated)
+    window.showMaximized()
+    qapp.processEvents()
+    assert window.isMaximized()
+
+    window.toggle_fullscreen()
+    qapp.processEvents()
+    assert window.isFullScreen()
+
+    window.toggle_fullscreen()
+    qapp.processEvents()
+    assert not window.isFullScreen()
+    assert window.isMaximized()
+
+    window.toggle_fullscreen()
+    qapp.processEvents()
+    window._on_escape()
+    qapp.processEvents()
+    assert not window.isFullScreen()
+    assert window.isMaximized()
+    window.close()
+
+
 def test_empty_state_visible_without_photos(qapp, tmp_path):
     from ui.main_window import MainWindow
 

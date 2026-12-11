@@ -123,6 +123,7 @@ class MainWindow(QMainWindow):
         self._scan_queue: list[tuple[int, bool]] = []
         self._active_worker: Optional[ScanWorker] = None
         self._closing = False
+        self._was_maximized = False
         self._palette = theme_manager().palette
 
         # Debounce query refreshes triggered by typing / filter changes.
@@ -632,13 +633,19 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- fullscreen
     def toggle_fullscreen(self) -> None:
         if self.isFullScreen():
-            self.showNormal()
+            self._exit_fullscreen()
         else:
+            self._was_maximized = self.isMaximized()
             self.showFullScreen()
+
+    def _exit_fullscreen(self) -> None:
+        self.showNormal()
+        if self._was_maximized:
+            self.showMaximized()
 
     def _on_escape(self) -> None:
         if self.isFullScreen():
-            self.showNormal()
+            self._exit_fullscreen()
 
     # -------------------------------------------------------------- actions
     def add_library(self) -> None:
