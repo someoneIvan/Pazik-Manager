@@ -21,6 +21,7 @@ from .glass import apply_win11_window_chrome
 from .theme import (
     DARK_PALETTE,
     LIGHT_PALETTE,
+    PREVIEW_PHOTO_COLORS,
     ThemeConfig,
     ThemePalette,
     theme_manager,
@@ -97,9 +98,9 @@ class _ThemeCard(QAbstractButton):
         painter.fillRect(QRectF(mock.left(), mock.top(), sb_w, mock.height()), QColor(prev.sidebar_bg))
         # Active pill in sidebar
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(*prev.accent_rgb, 65 if prev.is_dark else 42))
+        painter.setBrush(QColor(prev.control_hover))
         painter.drawRoundedRect(QRectF(mock.left() + 5, mock.top() + 14, sb_w - 10, 8), 3, 3)
-        painter.setBrush(QColor(prev.accent))
+        painter.setBrush(QColor(prev.text_secondary))
         painter.drawRoundedRect(QRectF(mock.left() + 6, mock.top() + 15.5, 2, 5), 1, 1)
         # Other sidebar rows
         painter.setBrush(QColor(*prev.ink_rgb, 36 if prev.is_dark else 30))
@@ -117,13 +118,10 @@ class _ThemeCard(QAbstractButton):
         painter.setBrush(QColor(prev.accent))
         painter.drawRoundedRect(QRectF(top_rect.right() - 22, top_rect.top() + 4, 16, 8), 3.5, 3.5)
 
-        # Photo thumbnails grid in miniature (muted earth tones, no rainbow)
+        # Photo thumbnails remain the most colourful part of the preview.
         grid_left = mock.left() + sb_w + 7
         grid_top = mock.top() + 23
-        tile_colors = (
-            ("#8b6b4f", "#5f6f5a", "#7b5b4a"),
-            ("#4f6373", "#8a7a55", "#6a5b4c"),
-        )
+        tile_colors = PREVIEW_PHOTO_COLORS
         tile_w = (mock.width() - sb_w - 26) / 3.0
         tile_h = 19.0
         for r_idx, row_cols in enumerate(tile_colors):
@@ -133,7 +131,7 @@ class _ThemeCard(QAbstractButton):
                 painter.setBrush(QColor(col))
                 painter.drawRoundedRect(QRectF(tx, ty, tile_w, tile_h), 3.0, 3.0)
                 if r_idx == 0 and c_idx == 1:
-                    painter.setPen(QPen(QColor(prev.accent), 1.4))
+                    painter.setPen(QPen(QColor(prev.border_strong), 1.4))
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.drawRoundedRect(QRectF(tx, ty, tile_w, tile_h), 3.0, 3.0)
                     painter.setPen(Qt.PenStyle.NoPen)
@@ -276,7 +274,7 @@ class SettingsDialog(QDialog):
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
         self._header_icon.setPixmap(
-            icons.settings_icon(palette.accent).pixmap(QSize(22, 22))
+            icons.settings_icon(palette.text_secondary).pixmap(QSize(22, 22))
         )
 
     # -- handlers ----------------------------------------------------------

@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
+from PyQt6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import (
     QAction,
     QActionGroup,
@@ -60,7 +60,7 @@ from .gallery import (
     ACTION_OPEN,
     Gallery,
 )
-from .glass import GlassSurface, apply_win11_window_chrome
+from .glass import FadeTransition, GlassSurface, apply_win11_window_chrome
 from .map_view import MapView
 from .photo_info import PhotoInfo
 from .settings_dialog import SettingsDialog
@@ -69,6 +69,7 @@ from .tag_editor import TagManagerDialog
 from .vehicle_editor import VehicleAssignDialog, VehicleCardDialog, vehicle_label
 from .theme import (
     IconProvider,
+    RADIUS_CARD,
     ThemeConfig,
     ThemePalette,
     app_icon,
@@ -160,11 +161,12 @@ class MainWindow(QMainWindow):
         self.sidebar.relocate_library_requested.connect(self.relocate_library)
         self.sidebar.remove_library_requested.connect(self.remove_library)
 
-        # --- top bar (matte chrome) ---------------------------------------
+        # --- floating top toolbar ----------------------------------------
         self.top_bar = GlassSurface(role="topbar")
         self.top_bar.setObjectName("TopBar")
+        self.top_bar.set_corner_radius(RADIUS_CARD)
         top_h = QHBoxLayout(self.top_bar)
-        top_h.setContentsMargins(16, 10, 16, 10)
+        top_h.setContentsMargins(14, 8, 14, 8)
         top_h.setSpacing(9)
 
         self.search = QLineEdit()
@@ -216,6 +218,7 @@ class MainWindow(QMainWindow):
         self.add_btn.setIconSize(QSize(15, 15))
         self.add_btn.setFixedHeight(36)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_btn.installEventFilter(self)
         self.add_btn.clicked.connect(self.add_library)
         top_h.addWidget(self.add_btn)
 
@@ -289,7 +292,7 @@ class MainWindow(QMainWindow):
         center = QWidget()
         center.setObjectName("GalleryHost")
         center_l = QVBoxLayout(center)
-        center_l.setContentsMargins(0, 0, 0, 0)
+        center_l.setContentsMargins(14, 12, 14, 0)
         center_l.setSpacing(0)
         center_l.addWidget(self.top_bar)
 
@@ -303,6 +306,7 @@ class MainWindow(QMainWindow):
         self.center_stack = QStackedWidget()
         self.center_stack.addWidget(gallery_page)
         self.center_stack.addWidget(self.map_view)
+        self._page_transition = FadeTransition(self)
         center_l.addWidget(self.center_stack, 1)
 
         main_splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -576,13 +580,29 @@ class MainWindow(QMainWindow):
     def _refresh_toolbar_icons(self, palette: ThemePalette) -> None:
         self._search_icon_action.setIcon(icons.search_icon(palette.muted))
         self._clear_action.setIcon(icons.clear_icon(palette.muted))
-        self.add_btn.setIcon(icons.folder_plus_icon(palette.accent_text))
+        self._refresh_primary_icon(palette)
         self.settings_btn.setIcon(icons.settings_icon(palette.text))
         self.fullscreen_btn.setIcon(icons.fullscreen_icon(palette.text))
         if self._is_scanning():
             self.rescan_btn.setIcon(icons.stop_icon(palette.danger))
         else:
             self.rescan_btn.setIcon(icons.refresh_icon(palette.text_secondary))
+
+    def _refresh_primary_icon(self, palette: ThemePalette) -> None:
+        if not self.add_btn.isEnabled():
+            color = palette.disabled_text
+        else:
+            color = palette.selection if self.add_btn.underMouse() else palette.accent_text
+        self.add_btn.setIcon(icons.folder_plus_icon(color))
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt naming)
+        if obj is self.add_btn and event.type() in (
+            QEvent.Type.Enter,
+            QEvent.Type.Leave,
+            QEvent.Type.EnabledChange,
+        ):
+            self._refresh_primary_icon(theme_manager().palette)
+        return super().eventFilter(obj, event)
 
     def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
         changed_palette = palette is not self._palette
@@ -1133,6 +1153,7 @@ class MainWindow(QMainWindow):
         if self.center_stack.currentWidget() is target:
             return
         self.center_stack.setCurrentWidget(target)
+        self._page_transition.start(target)
 
     def _show_map_section(self) -> None:
         self.sidebar.select_section("map")

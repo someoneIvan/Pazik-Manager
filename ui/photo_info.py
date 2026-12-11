@@ -487,7 +487,7 @@ class PhotoInfo(QWidget):
         self.empty_icon.setPixmap(
             icons.photos_icon(palette.muted).pixmap(QSize(38, 38))
         )
-        self.open_btn.setIcon(icons.open_photo_icon(palette.accent))
+        self.open_btn.setIcon(icons.open_photo_icon(palette.text_secondary))
         self.explorer_btn.setIcon(icons.folder_icon(palette.text_secondary))
         self.open_in_btn.setIcon(icons.external_icon(palette.text_secondary))
         self.geo_clear_btn.setIcon(icons.trash_icon(palette.muted))

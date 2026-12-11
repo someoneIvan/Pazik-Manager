@@ -130,6 +130,33 @@ def test_gallery_groups_by_date(qapp, populated):
     assert sum(len(v) for v in groups.values()) == 2
 
 
+def test_gallery_grid_wraps_same_day_photos_below_header(qapp, populated):
+    from dataclasses import replace
+
+    from ui.gallery import Gallery
+
+    photos = populated.search(PhotoQuery())
+    dated = [replace(photos[0], id=1000 + index) for index in range(4)]
+    gallery = Gallery()
+    gallery.resize(700, 500)
+    gallery.show()
+    gallery.set_icon_size(120)
+    gallery.set_photos([*dated, photos[1]])
+    qapp.processEvents()
+
+    header = gallery.visualRect(gallery.indexFromItem(gallery.item(0)))
+    cells = [
+        gallery.visualRect(gallery.indexFromItem(gallery.item(row)))
+        for row in range(1, 5)
+    ]
+    assert header.width() > cells[0].width() * 2
+    assert len({cell.y() for cell in cells}) == 1
+    assert [cell.x() for cell in cells] == sorted(cell.x() for cell in cells)
+    undated = gallery.visualRect(gallery.indexFromItem(gallery.item(gallery.count() - 1)))
+    assert undated.y() > cells[0].y()
+    gallery.close()
+
+
 def test_date_group_label_relative_days(qapp):
     import datetime as dt
 
@@ -229,15 +256,28 @@ def test_tag_assign_preserves_unchecked_state(qapp, populated):
     dialog.close()
 
 
-def test_stylesheet_is_matte_and_themed(qapp):
+def test_neutral_palette_and_primary_button_hover(qapp):
     from ui.theme import DARK_PALETTE, LIGHT_PALETTE, ThemeConfig, build_stylesheet
+
+    assert (DARK_PALETTE.window_bg, DARK_PALETTE.sidebar_bg) == ("#212121", "#2d2d2d")
+    assert (DARK_PALETTE.card_bg, DARK_PALETTE.border) == ("#373737", "#474747")
+    assert (DARK_PALETTE.text, DARK_PALETTE.text_secondary) == ("#e9e9e9", "#969696")
+    assert DARK_PALETTE.disabled_text == "#787878"
+    assert (LIGHT_PALETTE.window_bg, LIGHT_PALETTE.sidebar_bg) == ("#F3F4F5", "#FFFFFF")
+    assert (LIGHT_PALETTE.card_bg, LIGHT_PALETTE.border) == ("#EBEDF0", "#dcdee2")
+    assert (LIGHT_PALETTE.text, LIGHT_PALETTE.text_secondary) == ("#242424", "#747474")
+    assert LIGHT_PALETTE.disabled_text == "#A0A0A0"
+    assert DARK_PALETTE.accent == LIGHT_PALETTE.accent == "#3478D4"
+    assert DARK_PALETTE.selection == LIGHT_PALETTE.selection == "#4d84c7"
 
     dark = build_stylesheet(ThemeConfig("dark"), DARK_PALETTE)
     light = build_stylesheet(ThemeConfig("light"), LIGHT_PALETTE)
     assert "IBM Plex Sans" in dark
-    assert DARK_PALETTE.accent in dark
-    assert LIGHT_PALETTE.accent in light
     assert dark != light
+    hover = dark.split("QPushButton#Primary:hover {", 1)[1].split("}", 1)[0]
+    assert "background: transparent" in hover
+    assert f"border: 2px solid {DARK_PALETTE.selection}" in hover
+    assert f"color: {DARK_PALETTE.selection}" in hover
 
 
 def test_theme_manager_roundtrip(qapp):
@@ -253,6 +293,53 @@ def test_theme_manager_roundtrip(qapp):
         assert manager.palette.is_dark is True
     finally:
         manager.set_config(original, persist=False)
+
+
+def test_floating_surface_shadow_follows_theme(qapp):
+    from PyQt6.QtWidgets import QGraphicsDropShadowEffect
+
+    from ui.glass import GlassSurface
+    from ui.theme import ThemeConfig, theme_manager
+
+    manager = theme_manager()
+    original = manager.config
+    panel = GlassSurface()
+    panel.set_corner_radius(12)
+    try:
+        manager.set_config(ThemeConfig("dark"), persist=False)
+        shadow = panel.graphicsEffect()
+        assert isinstance(shadow, QGraphicsDropShadowEffect)
+        assert shadow.color().redF() == pytest.approx(0.0)
+        assert shadow.color().alpha() == manager.palette.shadow_alpha
+
+        manager.set_config(ThemeConfig("light"), persist=False)
+        assert panel.graphicsEffect() is shadow
+        assert shadow.color().redF() == pytest.approx(36 / 255)
+        assert shadow.color().alpha() == manager.palette.shadow_alpha
+
+        panel.set_corner_radius(0)
+        assert panel.graphicsEffect() is None
+    finally:
+        manager.set_config(original, persist=False)
+        panel.close()
+
+
+def test_fade_transition_restores_widget_rendering(qapp, monkeypatch):
+    from PyQt6.QtTest import QTest
+    from PyQt6.QtWidgets import QGraphicsOpacityEffect, QWidget
+
+    from ui import glass
+    from ui.theme import TRANSITION_MS
+
+    monkeypatch.setattr(glass, "_is_offscreen", lambda: False)
+    panel = QWidget()
+    transition = glass.FadeTransition(panel)
+    transition.start(panel)
+    assert isinstance(panel.graphicsEffect(), QGraphicsOpacityEffect)
+    transition.start(panel)
+    QTest.qWait(TRANSITION_MS + 60)
+    assert panel.graphicsEffect() is None
+    panel.close()
 
 
 def test_filter_panel_has_no_state_section(qapp):

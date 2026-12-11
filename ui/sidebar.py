@@ -51,8 +51,7 @@ CATEGORY_ROLE = Qt.ItemDataRole.UserRole + 2
 class _SidebarItemDelegate(QStyledItemDelegate):
     """Flat, compact selection treatment for the navigation tree.
 
-    A restrained tinted row plus a short accent bar reads as navigation rather
-    than a decorative card and stays legible in both themes.
+    A restrained neutral row with a slim marker keeps navigation legible.
     """
 
     def __init__(self, tree: QTreeWidget):
@@ -77,8 +76,7 @@ class _SidebarItemDelegate(QStyledItemDelegate):
                     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
                     painter.setPen(Qt.PenStyle.NoPen)
                     if selected:
-                        bg = QColor(palette.accent)
-                        bg.setAlpha(40 if palette.is_dark else 30)
+                        bg = QColor(palette.control_hover)
                     else:
                         bg = QColor(*palette.ink_rgb)
                         bg.setAlpha(11 if palette.is_dark else 8)
@@ -93,7 +91,7 @@ class _SidebarItemDelegate(QStyledItemDelegate):
                             2.5,
                             bar_h,
                         )
-                        painter.setBrush(QColor(palette.accent))
+                        painter.setBrush(QColor(palette.text_secondary))
                         painter.drawRoundedRect(bar, 1.25, 1.25)
                     painter.restore()
             elif index.data(SECTION_ROLE):
@@ -281,7 +279,7 @@ class Sidebar(GlassSurface):
 
     def _refresh_button_icons(self) -> None:
         pal = theme_manager().palette
-        self.add_library_btn.setIcon(icons.folder_plus_icon(pal.accent))
+        self.add_library_btn.setIcon(icons.folder_plus_icon(pal.muted))
         self.manage_btn.setIcon(icons.tag_icon(pal.muted))
         self._search_action.setIcon(icons.search_icon(pal.muted))
         self._clear_search_action.setIcon(icons.clear_icon(pal.muted))

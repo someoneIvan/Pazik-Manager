@@ -198,7 +198,6 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
 
-        ar, ag, ab = pal.accent_rgb
         ir, ig, ib = pal.ink_rgb
 
         # Thumbnail box (exact 4:3 aspect)
@@ -233,14 +232,13 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         else:
             painter.fillPath(thumb_path, QColor(pal.placeholder_bg))
 
-        # Hover: a faint scrim over the photo itself. Selection: a crisp
-        # accent stroke, no card backdrop.
+        # A neutral rim marks selection without competing with the photograph.
         if hovered and not selected:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(ir, ig, ib, 22 if pal.is_dark else 18))
             painter.drawPath(thumb_path)
         elif selected:
-            painter.setPen(QPen(QColor(ar, ag, ab), 2.0))
+            painter.setPen(QPen(QColor(pal.border_strong), 2.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(thumb_path)
 
@@ -254,7 +252,7 @@ class _GalleryItemDelegate(QStyledItemDelegate):
             bf.setPixelSize(11)
             bf.setWeight(QFont.Weight.Bold)
             painter.setFont(bf)
-            painter.setPen(QColor("#111317"))
+            painter.setPen(QColor(pal.window_bg))
             painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, "!")
 
         # Filename caption below thumbnail

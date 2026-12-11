@@ -65,7 +65,7 @@ _RGBA_RE = re.compile(
 )
 
 
-def _qcolor(value: str, fallback: str = "#000000") -> QColor:
+def _qcolor(value: str, fallback: Optional[str] = None) -> QColor:
     """Convert a palette token (``#rrggbb`` or CSS ``rgba(...)``) to QColor."""
     match = _RGBA_RE.fullmatch(value.strip())
     if match:
@@ -73,7 +73,7 @@ def _qcolor(value: str, fallback: str = "#000000") -> QColor:
         alpha = round(float(match.group(4) or 1.0) * 255)
         return QColor(red, green, blue, max(0, min(255, alpha)))
     color = QColor(value)
-    return color if color.isValid() else QColor(fallback)
+    return color if color.isValid() or fallback is None else QColor(fallback)
 
 
 def load_last_view() -> tuple[float, float, int]:
@@ -421,7 +421,7 @@ class MapWidget(QWidget):
         # tiles are loading or unavailable.
         painter.fillPath(
             clip,
-            QColor("#E8EAED") if pal.is_dark else QColor(pal.placeholder_bg),
+            QColor(pal.map_placeholder_bg),
         )
 
         self._paint_tiles(painter)
@@ -472,23 +472,24 @@ class MapWidget(QWidget):
             self._ensure_clusters()
             pal = theme_manager().palette
             accent = QColor(pal.accent)
+            outline = QColor(pal.accent_text)
             for cluster in self._clusters:
                 if cluster.count == 1:
                     selected = cluster.photo_id == self._selected_id
                     if selected:
                         self._draw_pin(painter, cluster.point, accent)
                     else:
-                        painter.setPen(QPen(QColor(255, 255, 255), 1.5))
+                        painter.setPen(QPen(outline, 1.5))
                         painter.setBrush(accent)
                         painter.drawEllipse(cluster.point, 5.5, 5.5)
                 else:
                     radius = cluster.radius()
                     fill = QColor(accent)
                     fill.setAlpha(215)
-                    painter.setPen(QPen(QColor(255, 255, 255), 1.6))
+                    painter.setPen(QPen(outline, 1.6))
                     painter.setBrush(fill)
                     painter.drawEllipse(cluster.point, radius, radius)
-                    painter.setPen(QColor(255, 255, 255))
+                    painter.setPen(outline)
                     font = QFont(self.font())
                     font.setPixelSize(max(11, font.pixelSize() - 2))
                     font.setWeight(QFont.Weight.DemiBold)
@@ -529,11 +530,12 @@ class MapWidget(QWidget):
         tip.closeSubpath()
         pin = head.united(tip)
 
-        painter.setPen(QPen(QColor(255, 255, 255), 2.0))
+        outline = QColor(theme_manager().palette.accent_text)
+        painter.setPen(QPen(outline, 2.0))
         painter.setBrush(color)
         painter.drawPath(pin)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 255, 255))
+        painter.setBrush(outline)
         painter.drawEllipse(QPointF(x, y - 17.0), 3.0, 3.0)
 
     def _paint_hint(self, painter: QPainter) -> None:
@@ -556,9 +558,11 @@ class MapWidget(QWidget):
             height,
         )
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 150) if pal.is_dark else QColor(255, 255, 255, 225))
+        background = QColor(pal.menu_bg)
+        background.setAlpha(235)
+        painter.setBrush(background)
         painter.drawRoundedRect(rect, 9.0, 9.0)
-        painter.setPen(QColor(255, 255, 255, 235) if pal.is_dark else QColor(28, 32, 40))
+        painter.setPen(QColor(pal.text))
         painter.setFont(font)
         painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._hint)
 
@@ -602,17 +606,20 @@ class MapWidget(QWidget):
             else:
                 terms_y = text_y
 
+        overlay = QColor(*pal.shadow_rgb, max(120, pal.shadow_alpha))
+        overlay_text = QColor(pal.accent_text)
+        overlay_text.setAlpha(235)
         self._terms_rect = (
             QRectF(terms_x, terms_y, terms_w, text_h) if terms else QRectF()
         )
         if terms:
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 120))
+            painter.setBrush(overlay)
             painter.drawRoundedRect(self._terms_rect, 5.0, 5.0)
             link_font = QFont(font)
             link_font.setUnderline(True)
             painter.setFont(link_font)
-            painter.setPen(QColor(255, 255, 255, 235))
+            painter.setPen(overlay_text)
             painter.drawText(
                 self._terms_rect,
                 Qt.AlignmentFlag.AlignCenter,
@@ -621,10 +628,10 @@ class MapWidget(QWidget):
 
         self._attribution_rect = QRectF(text_x, text_y, text_w, text_h)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 120))
+        painter.setBrush(overlay)
         painter.drawRoundedRect(self._attribution_rect, 5.0, 5.0)
         painter.setFont(font)
-        painter.setPen(QColor(255, 255, 255, 225))
+        painter.setPen(overlay_text)
         painter.drawText(
             self._attribution_rect,
             Qt.AlignmentFlag.AlignCenter,
@@ -646,7 +653,7 @@ class MapWidget(QWidget):
             height = error_metrics.height() + 6
             rect = QRectF((self.width() - width) / 2.0, 8.0, width, height)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 0, 0, 150))
+            painter.setBrush(overlay)
             painter.drawRoundedRect(rect, 6.0, 6.0)
             painter.setPen(QColor(pal.amber))
             painter.setFont(error_font)

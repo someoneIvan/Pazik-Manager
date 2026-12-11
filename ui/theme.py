@@ -72,14 +72,13 @@ FONT_PX_LG = 15      # emphasized values, card headings
 FONT_PX_XL = 16      # photo title, coordinates
 FONT_PX_2XL = 18     # dialog titles, empty state
 
-#: Corner radii. Controls share one value, cards another; using two families
-#: instead of a different radius for every selector keeps the surface language
-#: coherent (and is the main reason the old UI looked "designed by a model").
+#: Shared geometry keeps Fluent-style controls and soft macOS surfaces coherent.
 RADIUS_SM = 6
 RADIUS_CONTROL = 8
 RADIUS_CARD = 12
 RADIUS_MENU = 12
 RADIUS_DIALOG = 16
+TRANSITION_MS = 160
 
 # Settings keys under QSettings("Pazik", "PazikManager")
 SETTINGS_ORG = "Pazik"
@@ -89,10 +88,16 @@ _KEY_THEME = "appearance/theme"
 DEFAULT_THEME = "dark"
 
 # Backward-compatible palette constants (dark defaults).
-ACCENT = "#c99a63"
-TEXT = "#e8e6e1"
-MUTED = "#7f7c76"
-DANGER = "#e2796d"
+ACCENT = "#3478D4"
+TEXT = "#e9e9e9"
+MUTED = "#969696"
+DANGER = "#e75b52"
+
+# Synthetic photo colours used only by the appearance preview.
+PREVIEW_PHOTO_COLORS = (
+    ("#8b6b4f", "#5f6f5a", "#7b5b4a"),
+    ("#4f6373", "#8a7a55", "#6a5b4c"),
+)
 
 
 @dataclass(frozen=True)
@@ -117,7 +122,7 @@ class ThemePalette:
     name: str
     is_dark: bool
 
-    # Base surfaces (warm neutral tones around photographs to preserve colour accuracy)
+    # Neutral surfaces keep photographs as the primary visual element.
     window_bg: str
     canvas_bg: str
     sidebar_bg: str
@@ -136,6 +141,7 @@ class ThemePalette:
     preview_bg: str
     placeholder_bg: str
     placeholder_stroke: str
+    map_placeholder_bg: str
 
     # Typography
     text: str
@@ -149,13 +155,17 @@ class ThemePalette:
     accent_hover: str
     accent_pressed: str
     accent_text: str
+    selection: str
     danger: str
     amber: str
+    success: str
 
     # RGBA helpers (r, g, b tuples for programmatic alpha blending)
     accent_rgb: tuple[int, int, int]
     ink_rgb: tuple[int, int, int]
     highlight_rgb: tuple[int, int, int]
+    shadow_rgb: tuple[int, int, int]
+    shadow_alpha: int
 
     # Hairline borders
     border: str
@@ -167,83 +177,93 @@ class ThemePalette:
 DARK_PALETTE = ThemePalette(
     name="dark",
     is_dark=True,
-    window_bg="#0e0f10",
-    canvas_bg="#111213",
-    sidebar_bg="#17181a",
-    panel_bg="#18191b",
-    topbar_bg="#151617",
-    card_bg="#1c1d1f",
-    card_hover="#242527",
-    input_bg="#1f2022",
-    input_focus_bg="#252628",
-    control_bg="#242527",
-    control_hover="#2d2e32",
-    control_pressed="#1a1b1d",
-    control_disabled_bg="#1b1c1e",
-    menu_bg="#1f2022",
-    viewer_bg="#0a0b0c",
-    preview_bg="#17181a",
-    placeholder_bg="#202123",
-    placeholder_stroke="#3a3b3f",
-    text="#e8e6e1",
-    text_strong="#fbfaf7",
-    text_secondary="#b0ada7",
-    muted="#7f7c76",
-    disabled_text="#55534f",
-    accent="#c99a63",
-    accent_hover="#dcae78",
-    accent_pressed="#b0814c",
-    accent_text="#161310",
-    danger="#e2796d",
-    amber="#d6a55f",
-    accent_rgb=(201, 154, 99),
-    ink_rgb=(255, 252, 246),
-    highlight_rgb=(255, 250, 240),
-    border="rgba(255, 250, 240, 0.075)",
-    border_strong="rgba(255, 250, 240, 0.14)",
-    border_subtle="rgba(255, 250, 240, 0.045)",
-    divider="rgba(255, 250, 240, 0.06)",
+    window_bg="#212121",
+    canvas_bg="#212121",
+    sidebar_bg="#2d2d2d",
+    panel_bg="#2d2d2d",
+    topbar_bg="#373737",
+    card_bg="#373737",
+    card_hover="#404040",
+    input_bg="#2d2d2d",
+    input_focus_bg="#343434",
+    control_bg="#373737",
+    control_hover="#474747",
+    control_pressed="#2d2d2d",
+    control_disabled_bg="#292929",
+    menu_bg="#373737",
+    viewer_bg="#181818",
+    preview_bg="#2d2d2d",
+    placeholder_bg="#373737",
+    placeholder_stroke="#474747",
+    map_placeholder_bg="#E8EAED",
+    text="#e9e9e9",
+    text_strong="#f5f5f5",
+    text_secondary="#969696",
+    muted="#969696",
+    disabled_text="#787878",
+    accent="#3478D4",
+    accent_hover="#4d84c7",
+    accent_pressed="#2b63a9",
+    accent_text="#ffffff",
+    selection="#4d84c7",
+    danger="#e75b52",
+    amber="#f2c14e",
+    success="#6ccb5f",
+    accent_rgb=(52, 120, 212),
+    ink_rgb=(233, 233, 233),
+    highlight_rgb=(255, 255, 255),
+    shadow_rgb=(0, 0, 0),
+    shadow_alpha=72,
+    border="#474747",
+    border_strong="#5a5a5a",
+    border_subtle="rgba(233, 233, 233, 0.06)",
+    divider="#474747",
 )
 
 LIGHT_PALETTE = ThemePalette(
     name="light",
     is_dark=False,
-    window_bg="#e4e0d8",
-    canvas_bg="#ebe8e0",
-    sidebar_bg="#f0ece4",
-    panel_bg="#f2eee6",
-    topbar_bg="#f3efe7",
-    card_bg="#fcfaf6",
-    card_hover="#f7f4ee",
-    input_bg="#fffefb",
-    input_focus_bg="#ffffff",
-    control_bg="#fffefb",
-    control_hover="#f2eee7",
-    control_pressed="#e7e2d9",
-    control_disabled_bg="#ede9e1",
-    menu_bg="#fdfbf7",
-    viewer_bg="#dfdcd5",
-    preview_bg="#e6e3dd",
-    placeholder_bg="#e2dfd8",
-    placeholder_stroke="#b3aea5",
-    text="#221f1b",
-    text_strong="#141210",
-    text_secondary="#4f4a43",
-    muted="#7a746b",
-    disabled_text="#a8a29a",
-    accent="#8a5a2d",
-    accent_hover="#754a22",
-    accent_pressed="#633e1c",
-    accent_text="#fffaf2",
-    danger="#b23f36",
-    amber="#9a6414",
-    accent_rgb=(138, 90, 45),
-    ink_rgb=(40, 34, 26),
+    window_bg="#F3F4F5",
+    canvas_bg="#F3F4F5",
+    sidebar_bg="#FFFFFF",
+    panel_bg="#FFFFFF",
+    topbar_bg="#FFFFFF",
+    card_bg="#EBEDF0",
+    card_hover="#E2E5E9",
+    input_bg="#FFFFFF",
+    input_focus_bg="#FFFFFF",
+    control_bg="#FFFFFF",
+    control_hover="#EBEDF0",
+    control_pressed="#DEE1E5",
+    control_disabled_bg="#F0F1F3",
+    menu_bg="#FFFFFF",
+    viewer_bg="#EBEDF0",
+    preview_bg="#F3F4F5",
+    placeholder_bg="#EBEDF0",
+    placeholder_stroke="#dcdee2",
+    map_placeholder_bg="#E8EAED",
+    text="#242424",
+    text_strong="#171717",
+    text_secondary="#747474",
+    muted="#747474",
+    disabled_text="#A0A0A0",
+    accent="#3478D4",
+    accent_hover="#4d84c7",
+    accent_pressed="#2b63a9",
+    accent_text="#ffffff",
+    selection="#4d84c7",
+    danger="#c42b1c",
+    amber="#9a6700",
+    success="#107c10",
+    accent_rgb=(52, 120, 212),
+    ink_rgb=(36, 36, 36),
     highlight_rgb=(255, 255, 255),
-    border="rgba(40, 34, 26, 0.10)",
-    border_strong="rgba(40, 34, 26, 0.18)",
-    border_subtle="rgba(40, 34, 26, 0.06)",
-    divider="rgba(40, 34, 26, 0.08)",
+    shadow_rgb=(36, 36, 36),
+    shadow_alpha=32,
+    border="#dcdee2",
+    border_strong="#c6c9cf",
+    border_subtle="rgba(36, 36, 36, 0.06)",
+    divider="#dcdee2",
 )
 
 
@@ -302,14 +322,13 @@ def _hex_rgb(value: str) -> tuple[int, int, int]:
 def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     """Generate the complete QSS for *config* and *palette*.
 
-    Surfaces are clean and matte: translucent fills, wide specular highlights
-    and pigment tints are gone. Only the gallery photographs carry colour.
+    Neutral Fluent surfaces and soft macOS geometry keep visual noise low.
+    Only photographs and intentional status indicators carry saturated colour.
     """
     is_dark = palette.is_dark
 
     font_stack = ", ".join(f'"{name}"' for name in FONT_CANDIDATES[:-1]) + ", sans-serif"
-    # White check on the light theme's deep brass; dark check on the dark
-    # theme's lighter brass, so the mark never disappears into the accent.
+    # High-contrast check marks remain readable on the shared blue accent.
     check_svg = _qss_url(
         _UI_ICON_DIR / ("check_dark.svg" if is_dark else "check.svg")
     )
@@ -317,14 +336,12 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
         _UI_ICON_DIR / ("chevron_down_dark.svg" if is_dark else "chevron_down_light.svg")
     )
 
-    # Clean matte surfaces. Every colour is derived from the palette: no
-    # hard-coded blues or purples.
+    # Every colour is derived from the active palette.
     highlight = palette.highlight_rgb
     ink = palette.ink_rgb
 
     card_bg = palette.card_bg
     primary_bg = palette.accent
-    primary_border = "1px solid transparent"
     ghost_hover = _rgba(
         highlight if is_dark else ink,
         0.060 if is_dark else 0.055,
@@ -338,22 +355,22 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
         highlight if is_dark else ink, 0.26 if is_dark else 0.32
     )
     slider_groove = _rgba(highlight if is_dark else ink, 0.12 if is_dark else 0.13)
-    slider_handle_bg = "#f3f0ea" if is_dark else "#fffefb"
-    slider_handle_border = _rgba(ink if is_dark else ink, 0.25 if is_dark else 0.22)
+    slider_handle_bg = palette.text_strong if is_dark else palette.input_focus_bg
+    slider_handle_border = palette.border_strong
     checkbox_bg = palette.input_bg
-    checkbox_border = _rgba(highlight if is_dark else ink, 0.20 if is_dark else 0.24)
-    row_hover = _rgba(highlight if is_dark else ink, 0.050 if is_dark else 0.045)
-    row_selected = _rgba(palette.accent_rgb, 0.22 if is_dark else 0.13)
-    menu_selected = _rgba(palette.accent_rgb, 0.26 if is_dark else 0.14)
+    checkbox_border = palette.border_strong
+    row_hover = palette.card_hover
+    row_selected = palette.control_hover
+    menu_selected = palette.control_hover
     chip_remove_hover_bg = _rgba(_hex_rgb(palette.danger), 0.18 if is_dark else 0.14)
     chip_remove_hover_fg = palette.danger
     search_bg = palette.input_bg
     search_focus_bg = palette.input_focus_bg
 
-    accent_focus_ring = _rgba(palette.accent_rgb, 0.55)
+    accent_focus_ring = palette.selection
 
     return f"""
-/* Pazik Manager — warm editorial matte ({palette.name}) */
+/* Pazik Manager — neutral Fluent / soft macOS ({palette.name}) */
 
 QWidget {{
     background-color: transparent;
@@ -378,19 +395,19 @@ QInputDialog {{
     background-color: {palette.canvas_bg};
 }}
 
-/* ---- Cards (matte surfaces) ----------------------------------------- */
+/* ---- Cards (quiet raised surfaces) ---------------------------------- */
 QFrame#InfoCard,
 QFrame#FilterCard,
 QFrame#SettingsCard,
 QFrame#DialogCard {{
     background-color: {card_bg};
-    border: none;
+    border: 1px solid {palette.border_subtle};
     border-radius: {RADIUS_CARD}px;
 }}
 
 QFrame#TagChip {{
     background-color: {card_bg};
-    border: none;
+    border: 1px solid {palette.border_subtle};
     border-radius: 9px;
 }}
 
@@ -589,24 +606,28 @@ QPushButton:disabled {{
 
 QPushButton#Primary {{
     background: {primary_bg};
-    border: {primary_border};
+    border: 2px solid {palette.accent};
+    padding: 5px 12px;
     color: {palette.accent_text};
     font-weight: 500;
 }}
 
 QPushButton#Primary:hover {{
-    background: {palette.accent_hover};
-    border-color: transparent;
+    background: transparent;
+    border: 2px solid {palette.selection};
+    color: {palette.selection};
 }}
 
 QPushButton#Primary:pressed {{
-    background: {palette.accent_pressed};
+    background: {ghost_pressed};
+    border: 2px solid {palette.accent_pressed};
+    color: {palette.accent_pressed};
 }}
 
 QPushButton#Primary:disabled {{
-    background: {_rgba(palette.accent_rgb, 0.35)};
-    border-color: transparent;
-    color: rgba(255, 255, 255, 0.65);
+    background: {palette.control_disabled_bg};
+    border: 2px solid transparent;
+    color: {palette.disabled_text};
 }}
 
 QPushButton#Ghost {{
@@ -817,7 +838,7 @@ QTreeWidget#SidebarTree::item:selected {{
 QListWidget#Gallery {{
     background-color: {palette.canvas_bg};
     border: none;
-    padding: 8px 12px;
+    padding: 8px 0px;
 }}
 
 QListWidget#Gallery::item {{
@@ -1111,7 +1132,7 @@ QCheckBox#FilterToggle::indicator:checked {{
 /* ---- Group boxes ---------------------------------------------------- */
 QGroupBox {{
     background-color: {card_bg};
-    border: none;
+    border: 1px solid {palette.border_subtle};
     border-radius: {RADIUS_CARD}px;
     margin-top: 16px;
     padding: 12px 10px 8px 10px;
@@ -1264,7 +1285,7 @@ QLabel#ViewerTitle {{
 }}
 
 QLabel#BadgeValue {{
-    color: {palette.accent};
+    color: {palette.text_strong};
     font-weight: 600;
     font-size: {FONT_PX_MD}px;
 }}
@@ -1495,9 +1516,10 @@ def _draw_app_glyph(painter: QPainter, size: int, dark: bool) -> None:
     painter.scale(size / 512.0, size / 512.0)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-    background = QColor("#141414") if dark else QColor("#f2efe8")
-    accent = QColor("#c99a63")
-    paper = QColor("#fbfaf7") if dark else QColor("#1b1a18")
+    palette = palette_for("dark" if dark else "light")
+    background = QColor(palette.window_bg if dark else palette.sidebar_bg)
+    accent = QColor(palette.accent)
+    paper = QColor(palette.text_strong if dark else palette.text)
 
     tile = QPainterPath()
     tile.addRoundedRect(28, 28, 456, 456, 104, 104)

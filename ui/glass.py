@@ -1,8 +1,8 @@
-"""Matte chrome surfaces and native Windows 11 DWM window chrome.
+"""Neutral chrome surfaces, subtle transitions and native Windows 11 chrome.
 
-Panels are clean, opaque and matte.  Photographs stay untouched because the
-surfaces live on chrome only.  The native Windows 11 dark/light title bar and
-rounded corners are applied separately via :func:`apply_win11_window_chrome`.
+Photographs stay untouched: effects are limited to panels and page transitions.
+The native Windows 11 dark/light title bar and rounded corners are applied
+separately via :func:`apply_win11_window_chrome`.
 """
 
 from __future__ import annotations
@@ -11,11 +11,11 @@ import os
 import sys
 from typing import Optional
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QEasingCurve, QObject, QPointF, QPropertyAnimation, QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QWidget
 
-from .theme import ThemePalette, theme_manager
+from .theme import TRANSITION_MS, ThemePalette, theme_manager
 
 # Windows 11 DWM attribute IDs
 _DWMWA_USE_IMMERSIVE_DARK_MODE = 20
@@ -23,6 +23,9 @@ _DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19
 _DWMWA_WINDOW_CORNER_PREFERENCE = 33
 _DWMWA_BORDER_COLOR = 34
 _DWMWCP_ROUND = 2
+
+_SHADOW_BLUR_RADIUS = 18.0
+_SHADOW_OFFSET_Y = 2.0
 
 
 def _is_offscreen() -> bool:
@@ -70,11 +73,8 @@ def apply_win11_window_chrome(window: QWidget, is_dark: bool) -> None:
             hwnd, _DWMWA_WINDOW_CORNER_PREFERENCE, byref(corner), sizeof(corner)
         )
 
-        # Subtle themed window border (COLORREF is 0x00BBGGRR)
-        if is_dark:
-            border_color = c_int(0x00262A2B)
-        else:
-            border_color = c_int(0x00CBD4D8)
+        border = QColor(theme_manager().palette.border)
+        border_color = c_int(border.red() | (border.green() << 8) | (border.blue() << 16))
         dwmapi.DwmSetWindowAttribute(
             hwnd, _DWMWA_BORDER_COLOR, byref(border_color), sizeof(border_color)
         )
@@ -82,8 +82,49 @@ def apply_win11_window_chrome(window: QWidget, is_dark: bool) -> None:
         pass
 
 
+class FadeTransition(QObject):
+    """A short opacity transition which never leaves an effect on the widget."""
+
+    def __init__(self, parent: Optional[QObject] = None):
+        super().__init__(parent)
+        self._animation: Optional[QPropertyAnimation] = None
+
+    def start(self, widget: QWidget) -> None:
+        self.stop()
+        if _is_offscreen() or widget.graphicsEffect() is not None:
+            return
+        effect = QGraphicsOpacityEffect(widget)
+        widget.setGraphicsEffect(effect)
+        self._animation = QPropertyAnimation(effect, b"opacity", self)
+        self._animation.setDuration(TRANSITION_MS)
+        self._animation.setStartValue(0.0)
+        self._animation.setEndValue(1.0)
+        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._animation.finished.connect(self._finish)
+        self._animation.start()
+
+    def stop(self) -> None:
+        animation, self._animation = self._animation, None
+        if animation is not None:
+            animation.stop()
+            self._release(animation)
+
+    def _finish(self) -> None:
+        animation, self._animation = self._animation, None
+        if animation is not None:
+            self._release(animation)
+
+    @staticmethod
+    def _release(animation: QPropertyAnimation) -> None:
+        effect = animation.targetObject()
+        widget = effect.parent() if effect is not None else None
+        if isinstance(widget, QWidget) and widget.graphicsEffect() is effect:
+            widget.setGraphicsEffect(None)
+        animation.deleteLater()
+
+
 class GlassSurface(QWidget):
-    """Opaque matte chrome panel.
+    """Opaque neutral chrome panel with an optional floating-surface shadow.
 
     Roles:
         - ``"topbar"``      — top toolbar
@@ -91,33 +132,48 @@ class GlassSurface(QWidget):
         - ``"right_panel"`` — right inspector & filter column
         - ``"viewer_header"`` / ``"viewer_footer"`` — viewer chrome bars
 
-    The name is kept for backward compatibility; the surface is a plain matte
-    panel with a crisp structural hairline.
+    The name is kept for backward compatibility; no blur is applied.
     """
 
     def __init__(self, role: str = "topbar", parent: Optional[QWidget] = None):
         super().__init__(parent)
         self._role = role
         self._corner_radius = 0.0
+        self._shadow: Optional[QGraphicsDropShadowEffect] = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.setAutoFillBackground(False)
 
         theme_manager().changed.connect(self._on_theme_changed)
 
-    def _on_theme_changed(self, _config, _palette) -> None:
+    def _on_theme_changed(self, _config, palette) -> None:
+        self._sync_shadow(palette)
         self.update()
 
     def set_backdrop_source(self, source: Optional[QWidget]) -> None:
         """No-op kept for backward compatibility with existing call sites."""
 
     def set_corner_radius(self, radius: float) -> None:
-        """Round the surface (used by the floating fullscreen control bar)."""
+        """Round a floating surface and give it a restrained drop shadow."""
         radius = max(0.0, float(radius))
         if radius == self._corner_radius:
             return
         self._corner_radius = radius
+        self._sync_shadow(theme_manager().palette)
         self.update()
+
+    def _sync_shadow(self, palette: ThemePalette) -> None:
+        if self._corner_radius <= 0.0:
+            if self._shadow is not None:
+                self.setGraphicsEffect(None)
+                self._shadow = None
+            return
+        if self._shadow is None:
+            self._shadow = QGraphicsDropShadowEffect(self)
+            self._shadow.setBlurRadius(_SHADOW_BLUR_RADIUS)
+            self._shadow.setOffset(0.0, _SHADOW_OFFSET_Y)
+            self.setGraphicsEffect(self._shadow)
+        self._shadow.setColor(QColor(*palette.shadow_rgb, palette.shadow_alpha))
 
     def invalidate_backdrop(self, *_args) -> None:
         """No-op kept for backward compatibility with existing call sites."""
@@ -149,18 +205,14 @@ class GlassSurface(QWidget):
             rounded_path.addRoundedRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0), radius, radius)
             painter.setClipPath(rounded_path)
 
-        # Opaque matte base surface.
+        # Opaque neutral base surface.
         painter.fillRect(rect, self._base_color(palette))
 
-        # Crisp 1px structural hairline divider, or a rounded rim for the
-        # floating fullscreen control bar.
-        border_col = QColor(*palette.ink_rgb, 18 if palette.is_dark else 20)
-        painter.setPen(QPen(border_col, 1.0))
+        painter.setPen(QPen(QColor(palette.divider), 1.0))
         if rounded and rounded_path is not None:
             painter.setClipping(False)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            rim_col = QColor(*palette.ink_rgb, 70 if palette.is_dark else 58)
-            painter.setPen(QPen(rim_col, 1.0))
+            painter.setPen(QPen(QColor(palette.border), 1.0))
             painter.drawPath(rounded_path)
         elif self._role == "sidebar":
             painter.drawLine(QPointF(w - 0.5, 0.0), QPointF(w - 0.5, h))
