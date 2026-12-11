@@ -20,11 +20,13 @@ from PyQt6.QtGui import (
     QFont,
     QFontDatabase,
     QIcon,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPalette,
     QPen,
     QPixmap,
+    QRadialGradient,
 )
 from PyQt6.QtWidgets import QApplication
 
@@ -1505,47 +1507,66 @@ _TASKBAR_ID_APPLIED = False
 
 
 def _draw_app_glyph(painter: QPainter, size: int, dark: bool) -> None:
-    """Paint the Pazik mark on a *size* × *size* grid.
+    """Paint the Pazik camera mark on a *size* × *size* grid.
 
-    A rounded dark tile carries an upright white photograph with an accent-blue
-    viewfinder corner and one accent bar.  Upright (not tilted) and with very
-    few shapes, so it stays legible at the 16–32 px taskbar sizes.  Everything
-    is drawn in code so the icon follows the active theme.
+    A white camera with a dark, accent-ringed lens sits on a rounded blue tile.
+    The bold silhouette and large circular lens stay legible at 16–32 px
+    taskbar sizes in both light and dark Windows themes.
     """
     painter.save()
     painter.scale(size / 512.0, size / 512.0)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
     palette = palette_for("dark" if dark else "light")
-    background = QColor(palette.window_bg if dark else palette.sidebar_bg)
     accent = QColor(palette.accent)
-    paper = QColor(palette.text_strong if dark else palette.text)
 
     tile = QPainterPath()
-    tile.addRoundedRect(28, 28, 456, 456, 104, 104)
+    tile.addRoundedRect(24, 24, 464, 464, 108, 108)
+    background = QLinearGradient(48, 40, 470, 480)
+    background.setColorAt(0.0, QColor("#4B8EE8" if dark else "#3478D4"))
+    background.setColorAt(1.0, QColor("#1D4B99" if dark else "#1A4386"))
     painter.fillPath(tile, background)
 
-    # Photograph: one upright sheet with generous margins.
-    sheet = QPainterPath()
-    sheet.addRoundedRect(132, 108, 248, 296, 22, 22)
-    painter.fillPath(sheet, paper)
-
-    # Viewfinder corner (the detail that reads as "photo" when tiny).
-    corner = QPainterPath()
-    corner.moveTo(176, 300)
-    corner.lineTo(176, 196)
-    corner.lineTo(280, 196)
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    pen = QPen(accent, 28)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    painter.setPen(pen)
-    painter.strokePath(corner, pen)
-
-    # One accent bar grounds the sheet without adding noise.
     painter.setPen(Qt.PenStyle.NoPen)
+
+    # Camera body: viewfinder hump + grip, then the main rounded shell.
+    body = QPainterPath()
+    body.addRoundedRect(84, 156, 344, 236, 36, 36)
+    hump = QPainterPath()
+    hump.moveTo(178, 164)
+    hump.lineTo(198, 128)
+    hump.quadTo(204, 118, 216, 118)
+    hump.lineTo(296, 118)
+    hump.quadTo(308, 118, 314, 128)
+    hump.lineTo(334, 164)
+    hump.closeSubpath()
+    body = body.united(hump)
+    painter.fillPath(body, QColor("#F8FAFC"))
+
+    # Shutter button and top flash.
+    painter.setBrush(QColor("#E2E8F0"))
+    painter.drawRoundedRect(334, 136, 50, 24, 8, 8)
+    painter.setBrush(QColor("#CBD5E1"))
+    painter.drawRoundedRect(116, 184, 44, 20, 6, 6)
+
+    # Lens: outer bezel, accent ring, dark glass and a soft reflection.
+    lens_center_x, lens_center_y = 256, 278
+    painter.setBrush(QColor("#E2E8F0"))
+    painter.drawEllipse(lens_center_x - 84, lens_center_y - 84, 168, 168)
     painter.setBrush(accent)
-    painter.drawRoundedRect(176, 336, 160, 26, 13, 13)
+    painter.drawEllipse(lens_center_x - 72, lens_center_y - 72, 144, 144)
+
+    glass = QRadialGradient(lens_center_x - 18, lens_center_y - 22, 80)
+    glass.setColorAt(0.0, QColor("#334155"))
+    glass.setColorAt(1.0, QColor("#0F172A"))
+    painter.setBrush(glass)
+    painter.drawEllipse(lens_center_x - 56, lens_center_y - 56, 112, 112)
+
+    reflection = QRadialGradient(lens_center_x - 20, lens_center_y - 24, 26)
+    reflection.setColorAt(0.0, QColor(255, 255, 255, 150))
+    reflection.setColorAt(1.0, QColor(255, 255, 255, 0))
+    painter.setBrush(reflection)
+    painter.drawEllipse(lens_center_x - 46, lens_center_y - 50, 52, 52)
 
     painter.restore()
 
