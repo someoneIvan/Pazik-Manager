@@ -23,6 +23,11 @@ secrets/
 # Bundled external tools (download separately, see README)
 resources/tools/
 
+# PyInstaller build output
+build/
+dist/
+*.spec
+
 # OS
 Thumbs.db
 .DS_Store

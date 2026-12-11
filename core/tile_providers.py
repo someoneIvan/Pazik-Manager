@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -168,8 +169,12 @@ def read_key_file(path: Path) -> str:
 def _key_files() -> tuple[Path, ...]:
     from . import paths  # imported lazily to keep this module import-cheap
 
+    if getattr(sys, "frozen", False):
+        project_key = Path(sys.executable).resolve().parent / YANDEX_KEY_FILENAME
+    else:
+        project_key = _PROJECT_ROOT / YANDEX_KEY_FILENAME
     return (
-        _PROJECT_ROOT / YANDEX_KEY_FILENAME,
+        project_key,
         paths.data_dir() / YANDEX_KEY_FILENAME,
     )
 

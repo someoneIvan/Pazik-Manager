@@ -60,8 +60,8 @@ Pazik Manager **не** транспортная база данных, не со
   [кабинете Яндекс Карт](https://yandex.ru/maps-api/console) (продукт Tiles API)
   и вставьте его одной строкой в файл `yandex_api_key.txt` в корне проекта —
   он добавлен в `.gitignore` и не попадёт в репозиторий. Альтернатива —
-  переменная окружения `PAZIK_YANDEX_API_KEY` или файл
-  `<данные>/yandex_api_key.txt` (удобно для установленной сборки). После
+  переменная окружения `PAZIK_YANDEX_API_KEY`, файл `yandex_api_key.txt` рядом
+  с собранным `.exe` или `<данные>/yandex_api_key.txt`. После
   изменения ключа перезапустите приложение. Ключ также можно сохранить в
   QSettings (`map/yandex_api_key`) — задел для будущего диалога настроек.
   По умолчанию приложение отправляет `Referer: https://pazik-manager.local/`,
@@ -165,8 +165,19 @@ python main.py --windowed # обычное окно (удобно для раз�
 Для Windows дополнительно генерируется `resources/icons/app.ico` (16–256 px):
 
 ```bash
-python resources/icons/make_icon.py   # после изменения artwork (app.png)
+python resources/icons/make_icon.py   # после изменения _draw_app_glyph (ui/theme.py)
 ```
+
+### Сборка Windows (.exe)
+
+```bash
+pip install pyinstaller
+pyinstaller --noconfirm --clean --onefile --windowed --name PazikManager \
+  --icon resources/icons/app.ico --add-data "resources;resources" main.py
+```
+
+Готовый файл появится в `dist/PazikManager.exe`. Файл `yandex_api_key.txt` и
+`exiftool.exe` можно положить рядом с `.exe`.
 
 На панели задач Windows иконка появляется только при наличии стабильного
 `AppUserModelID`; он выставляется автоматически при старте (`Pazik.PazikManager`).

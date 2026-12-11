@@ -11,6 +11,7 @@ variable, which is mainly useful for the test-suite and for portable installs.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 APP_DIR_NAME = "PazikManager"
@@ -78,6 +79,14 @@ def bundled_exiftool() -> Path | None:
         Path(__file__).resolve().parent.parent / "resources" / "tools" / "exiftool.exe",
         Path(__file__).resolve().parent.parent / "resources" / "tools" / "exiftool",
     ]
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.extend(
+            [
+                exe_dir / "resources" / "tools" / "exiftool.exe",
+                exe_dir / "exiftool.exe",
+            ]
+        )
     for candidate in candidates:
         if candidate.is_file():
             return candidate
