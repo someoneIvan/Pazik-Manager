@@ -15,9 +15,9 @@ import sqlite3
 import threading
 from pathlib import Path
 
-from .models import VEHICLE_STATUSES, VEHICLE_TYPES
+from .models import VEHICLE_TYPES
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -99,7 +99,6 @@ CREATE INDEX IF NOT EXISTS idx_photo_tags_tag ON photo_tags(tag_id);
 # v4: transport vehicles as first-class entities.  Kept out of ``_SCHEMA`` so
 # that both fresh and pre-v4 catalogues get it through the same migration.
 _VEHICLE_TYPES_SQL = ", ".join(f"'{t}'" for t in VEHICLE_TYPES)
-_VEHICLE_STATUSES_SQL = ", ".join(f"'{s}'" for s in VEHICLE_STATUSES)
 
 _VEHICLES_SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS vehicle_models (
@@ -131,13 +130,8 @@ CREATE TABLE IF NOT EXISTS vehicles (
     model_id        INTEGER REFERENCES vehicle_models(id) ON DELETE SET NULL,
     depot_id        INTEGER REFERENCES depots(id)        ON DELETE SET NULL,
     fleet_number    TEXT NOT NULL,
-    vin             TEXT,        -- serial/VIN: stable across renumbering
     city            TEXT,
     city_confirmed  INTEGER NOT NULL DEFAULT 0,
-    year_built      INTEGER,
-    year_withdrawn  INTEGER,     -- NULL = in service, -1 = withdrawn, year unknown
-    status          TEXT NOT NULL DEFAULT 'unknown'
-                    CHECK (status IN ({_VEHICLE_STATUSES_SQL})),
     notes           TEXT,
     created_at      TEXT NOT NULL,
     updated_at      TEXT
@@ -152,7 +146,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_unique
         COALESCE(depot_id, -city_confirmed),
         py_lower(COALESCE(city, ''))
     );
-CREATE INDEX IF NOT EXISTS idx_vehicles_vin   ON vehicles(vin);
 CREATE INDEX IF NOT EXISTS idx_vehicles_depot ON vehicles(depot_id);
 CREATE INDEX IF NOT EXISTS idx_vehicles_model ON vehicles(model_id);
 
@@ -273,7 +266,7 @@ class Database:
         """Apply incremental migrations.
 
         Add new ``if from_version <= N < to_version`` blocks here as the schema
-        evolves.  Migrations must be additive and idempotent-friendly.
+        evolves. Migrations must be idempotent-friendly.
         """
         # v2: drop the old built-in "Дата съёмки" tag category.  The gallery now
         # groups photos by shooting date directly, so the category is obsolete.
@@ -308,6 +301,18 @@ class Database:
         # v4: vehicle cards, models, depots, number history and photo links.
         if from_version <= 3 < to_version:
             self.conn.executescript(_VEHICLES_SCHEMA)
+
+        # v5: keep only the fields used by the simplified vehicle card.
+        if from_version <= 4 < to_version:
+            columns = {
+                row[1]
+                for row in self.conn.execute("PRAGMA table_info(vehicles)").fetchall()
+            }
+            if "vin" in columns:
+                self.conn.execute("DROP INDEX IF EXISTS idx_vehicles_vin")
+            for name in ("vin", "year_built", "year_withdrawn", "status"):
+                if name in columns:
+                    self.conn.execute(f"ALTER TABLE vehicles DROP COLUMN {name}")
 
     def _seed_builtin_categories(self) -> None:
         with self._lock:

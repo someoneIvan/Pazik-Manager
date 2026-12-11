@@ -381,7 +381,8 @@ QInputDialog {{
 /* ---- Cards (matte surfaces) ----------------------------------------- */
 QFrame#InfoCard,
 QFrame#FilterCard,
-QFrame#SettingsCard {{
+QFrame#SettingsCard,
+QFrame#DialogCard {{
     background-color: {card_bg};
     border: none;
     border-radius: {RADIUS_CARD}px;
@@ -499,6 +500,25 @@ QLineEdit:hover {{
 }}
 
 QLineEdit:focus {{
+    background-color: {palette.input_focus_bg};
+    border: 1px solid {accent_focus_ring};
+}}
+
+QPlainTextEdit {{
+    background-color: {palette.input_bg};
+    border: 1px solid {palette.border};
+    border-radius: {RADIUS_CONTROL}px;
+    padding: 8px 10px;
+    selection-background-color: {palette.accent};
+    selection-color: {palette.accent_text};
+    color: {palette.text};
+}}
+
+QPlainTextEdit:hover {{
+    border-color: {palette.border_strong};
+}}
+
+QPlainTextEdit:focus {{
     background-color: {palette.input_focus_bg};
     border: 1px solid {accent_focus_ring};
 }}
@@ -740,6 +760,23 @@ QListWidget::item:selected,
 QTreeWidget::item:selected {{
     background-color: {row_selected};
     color: {palette.text_strong};
+}}
+
+QListWidget#VehicleNumbers {{
+    background-color: {palette.input_bg};
+    border: 1px solid {palette.border_subtle};
+    border-radius: {RADIUS_CONTROL}px;
+    padding: 4px;
+}}
+
+QListWidget#VehicleNumbers::item {{
+    border-radius: 6px;
+    padding: 7px 9px;
+}}
+
+QListWidget#VehicleNumbers::item:disabled {{
+    color: {palette.muted};
+    background: transparent;
 }}
 
 QHeaderView::section {{
@@ -1048,6 +1085,11 @@ QCheckBox::indicator:disabled {{
     background-color: {palette.control_disabled_bg};
 }}
 
+QCheckBox#VehicleChoice {{
+    color: {palette.text};
+    padding: 4px 2px;
+}}
+
 QCheckBox#FilterToggle {{
     spacing: 5px;
     color: {palette.muted};
@@ -1091,6 +1133,12 @@ QLabel#SectionTitle {{
     font-weight: 600;
     letter-spacing: 0.5px;
     color: {palette.muted};
+}}
+
+QLabel#FieldLabel {{
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
 }}
 
 QLabel#PanelTitle {{

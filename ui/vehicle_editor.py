@@ -9,8 +9,8 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QFormLayout,
+    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -26,35 +26,11 @@ from PyQt6.QtWidgets import (
 )
 
 from core.catalog import Catalog
-from core.models import VEHICLE_STATUSES, VEHICLE_TYPES, Photo, Vehicle
+from core.models import Photo, Vehicle
 
 from . import icons
 from .glass import apply_win11_window_chrome
 from .theme import theme_manager
-
-#: Human labels for the shared transport-type vocabulary.
-TYPE_LABELS: dict[str, str] = {
-    "bus": "Автобус",
-    "tram": "Трамвай",
-    "trolleybus": "Троллейбус",
-    "metro": "Метро",
-    "train": "Поезд (ж/д)",
-    "train_suburban": "Пригородный поезд",
-    "train_long_distance": "Поезд дальнего следования",
-    "monorail": "Монорельс",
-    "funicular": "Фуникулёр",
-    "cable_car": "Канатная дорога",
-    "water": "Водный транспорт",
-    "other": "Другое",
-}
-
-STATUS_LABELS: dict[str, str] = {
-    "active": "В эксплуатации",
-    "withdrawn": "Списан",
-    "sold": "Продан",
-    "scrapped": "Утилизирован",
-    "unknown": "Неизвестно",
-}
 
 
 def vehicle_label(vehicle: Vehicle) -> str:
@@ -65,8 +41,31 @@ def vehicle_label(vehicle: Vehicle) -> str:
     return label
 
 
-def _type_label(vehicle_type: str) -> str:
-    return TYPE_LABELS.get(vehicle_type, vehicle_type)
+def _field(label_text: str, widget: QWidget) -> QVBoxLayout:
+    layout = QVBoxLayout()
+    layout.setSpacing(6)
+    label = QLabel(label_text)
+    label.setObjectName("FieldLabel")
+    layout.addWidget(label)
+    layout.addWidget(widget)
+    return layout
+
+
+def _card(title_text: str, subtitle_text: str) -> tuple[QFrame, QVBoxLayout]:
+    card = QFrame()
+    card.setObjectName("DialogCard")
+    layout = QVBoxLayout(card)
+    layout.setContentsMargins(18, 16, 18, 18)
+    layout.setSpacing(12)
+    title = QLabel(title_text)
+    title.setObjectName("Heading")
+    layout.addWidget(title)
+    if subtitle_text:
+        subtitle = QLabel(subtitle_text)
+        subtitle.setObjectName("Muted")
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+    return card, layout
 
 
 class _ThemedDialog(QDialog):
@@ -76,12 +75,7 @@ class _ThemedDialog(QDialog):
 
 
 class VehicleCardDialog(_ThemedDialog):
-    """Create or edit a single vehicle card, including its number history.
-
-    Model and depot are editable combo boxes: picking an existing entry reuses
-    it, typing a new name creates the record on save.  The type combo is only
-    consulted when a *new* model has to be created.
-    """
+    """Create or edit a vehicle card and its historic fleet numbers."""
 
     def __init__(
         self,
@@ -93,58 +87,86 @@ class VehicleCardDialog(_ThemedDialog):
         self.catalog = catalog
         self.vehicle = vehicle
         self.setWindowTitle(
-            "Карточка техники" if vehicle is None else f"Карточка: {vehicle_label(vehicle)}"
+            "Новая карточка техники"
+            if vehicle is None
+            else f"Карточка: {vehicle_label(vehicle)}"
         )
-        self.resize(480, 640)
+        self.setMinimumSize(540, 580)
+        self.resize(640, 780)
 
-        # Number history entries: dicts with optional ``id`` for existing rows.
         self._numbers: list[dict] = []
         self._removed_number_ids: list[int] = []
         if vehicle is not None:
-            for n in catalog.list_vehicle_numbers(vehicle.id):
+            for number in catalog.list_vehicle_numbers(vehicle.id):
                 self._numbers.append(
                     {
-                        "id": n.id,
-                        "fleet_number": n.fleet_number,
-                        "valid_from": n.valid_from,
-                        "valid_to": n.valid_to,
+                        "id": number.id,
+                        "fleet_number": number.fleet_number,
+                        "valid_from": number.valid_from,
+                        "valid_to": number.valid_to,
                     }
                 )
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setSpacing(10)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
 
-        form = QFormLayout()
-        form.setSpacing(8)
+        title = QLabel("Новая карточка" if vehicle is None else vehicle_label(vehicle))
+        title.setObjectName("DialogTitle")
+        root.addWidget(title)
+        subtitle = QLabel(
+            "Сведения о единице техники для поиска и привязки к фотографиям."
+        )
+        subtitle.setObjectName("Muted")
+        subtitle.setWordWrap(True)
+        root.addWidget(subtitle)
+
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 2, 0, 2)
+        content_layout.setSpacing(14)
+        self.scroll.setWidget(content)
+        root.addWidget(self.scroll, 1)
+
+        main_card, main_layout = _card(
+            "Основные сведения", "Номер обязателен, остальные поля можно заполнить позже."
+        )
+        form = QGridLayout()
+        form.setHorizontalSpacing(14)
+        form.setVerticalSpacing(12)
+        form.setColumnStretch(0, 1)
+        form.setColumnStretch(1, 1)
 
         self.fleet_number = QLineEdit(vehicle.fleet_number if vehicle else "")
         self.fleet_number.setPlaceholderText("Например, 1234 или ЭП20-045")
-        form.addRow("Бортовой номер*", self.fleet_number)
+        self.fleet_number.setClearButtonEnabled(True)
+        form.addLayout(_field("Бортовой номер *", self.fleet_number), 0, 0)
 
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
+        self.model_combo.setMinimumHeight(36)
         self.model_combo.addItem("— без модели —", None)
         self._model_names: dict[str, int] = {}
         for model in catalog.list_vehicle_models():
-            text = f"{model.name} · {_type_label(model.vehicle_type)}"
+            text = model.name
+            if model.manufacturer:
+                text = f"{model.manufacturer} {text}"
             self.model_combo.addItem(text, model.id)
             self._model_names[text] = model.id
             self._model_names[model.name] = model.id
+        self.model_combo.lineEdit().setPlaceholderText("Выберите или введите модель")
         if vehicle is not None and vehicle.model_id is not None:
             index = self.model_combo.findData(vehicle.model_id)
             if index >= 0:
                 self.model_combo.setCurrentIndex(index)
-        form.addRow("Модель", self.model_combo)
-
-        self.type_combo = QComboBox()
-        for vehicle_type in VEHICLE_TYPES:
-            self.type_combo.addItem(_type_label(vehicle_type), vehicle_type)
-        self.type_combo.setToolTip("Используется, если введена новая модель")
-        form.addRow("Тип новой модели", self.type_combo)
+        form.addLayout(_field("Модель", self.model_combo), 0, 1)
 
         self.depot_combo = QComboBox()
         self.depot_combo.setEditable(True)
+        self.depot_combo.setMinimumHeight(36)
         self.depot_combo.addItem("— без парка —", None)
         self._depot_names: dict[str, int] = {}
         for depot in catalog.list_depots():
@@ -154,135 +176,166 @@ class VehicleCardDialog(_ThemedDialog):
             self.depot_combo.addItem(text, depot.id)
             self._depot_names[text] = depot.id
             self._depot_names[depot.name] = depot.id
+        self.depot_combo.lineEdit().setPlaceholderText("Выберите или введите парк")
         if vehicle is not None and vehicle.depot_id is not None:
             index = self.depot_combo.findData(vehicle.depot_id)
             if index >= 0:
                 self.depot_combo.setCurrentIndex(index)
-        form.addRow("Парк / предприятие", self.depot_combo)
+        form.addLayout(_field("Парк / предприятие", self.depot_combo), 1, 0)
 
-        self.vin = QLineEdit(vehicle.vin or "" if vehicle else "")
-        self.vin.setPlaceholderText("Заводской / серийный номер (необязательно)")
-        form.addRow("VIN / серийный", self.vin)
-
-        city_row = QWidget()
-        city_layout = QHBoxLayout(city_row)
+        city_widget = QWidget()
+        city_layout = QVBoxLayout(city_widget)
         city_layout.setContentsMargins(0, 0, 0, 0)
-        city_layout.setSpacing(8)
+        city_layout.setSpacing(6)
         self.city = QLineEdit(vehicle.city or "" if vehicle else "")
-        self.city.setPlaceholderText("Город эксплуатации")
-        city_layout.addWidget(self.city, 1)
-        self.city_confirmed = QCheckBox("точно")
+        self.city.setPlaceholderText("Например, Москва")
+        self.city.setClearButtonEnabled(True)
+        city_layout.addWidget(self.city)
+        self.city_confirmed = QCheckBox("Город указан точно")
         self.city_confirmed.setToolTip(
-            "Отметьте, если город указан намеренно, а не «пока неизвестен»"
+            "Отметьте, если город известен, а не указан предположительно"
         )
         self.city_confirmed.setChecked(bool(vehicle and vehicle.city_confirmed))
         city_layout.addWidget(self.city_confirmed)
-        form.addRow("Город", city_row)
-
-        years_row = QWidget()
-        years_layout = QHBoxLayout(years_row)
-        years_layout.setContentsMargins(0, 0, 0, 0)
-        years_layout.setSpacing(8)
-        self.year_built = QLineEdit(
-            str(vehicle.year_built) if vehicle and vehicle.year_built else ""
-        )
-        self.year_built.setPlaceholderText("построен")
-        self.year_built.setMaximumWidth(90)
-        years_layout.addWidget(self.year_built)
-        self.year_withdrawn = QLineEdit(
-            str(vehicle.year_withdrawn)
-            if vehicle and vehicle.year_withdrawn is not None
-            else ""
-        )
-        self.year_withdrawn.setPlaceholderText("списан")
-        self.year_withdrawn.setMaximumWidth(90)
-        years_layout.addWidget(self.year_withdrawn)
-        self.status_combo = QComboBox()
-        for status in VEHICLE_STATUSES:
-            self.status_combo.addItem(STATUS_LABELS[status], status)
-        if vehicle is not None:
-            index = self.status_combo.findData(vehicle.status)
-            if index >= 0:
-                self.status_combo.setCurrentIndex(index)
-        years_layout.addWidget(self.status_combo, 1)
-        form.addRow("Годы / статус", years_row)
+        form.addLayout(_field("Город", city_widget), 1, 1)
 
         self.notes = QPlainTextEdit(vehicle.notes or "" if vehicle else "")
-        self.notes.setPlaceholderText("Заметки: модернизации, особенности, источники…")
-        self.notes.setMaximumHeight(80)
-        form.addRow("Заметки", self.notes)
+        self.notes.setPlaceholderText("Особенности, модернизации, источники…")
+        self.notes.setMinimumHeight(76)
+        self.notes.setMaximumHeight(96)
+        form.addLayout(_field("Заметки", self.notes), 2, 0, 1, 2)
+        main_layout.addLayout(form)
+        content_layout.addWidget(main_card)
 
-        root.addLayout(form)
-
-        # --- historic numbers ------------------------------------------------
-        numbers_box = QGroupBox("История бортовых номеров")
-        numbers_layout = QVBoxLayout(numbers_box)
-        numbers_layout.setSpacing(6)
+        history_card, history_layout = _card(
+            "История бортовых номеров",
+            "Добавьте прежние номера и периоды, чтобы старые снимки было проще найти.",
+        )
         self.numbers_list = QListWidget()
-        self.numbers_list.setMaximumHeight(110)
-        numbers_layout.addWidget(self.numbers_list)
+        self.numbers_list.setObjectName("VehicleNumbers")
+        self.numbers_list.setMinimumHeight(104)
+        self.numbers_list.setMaximumHeight(140)
+        self.numbers_list.setAlternatingRowColors(False)
+        history_layout.addWidget(self.numbers_list)
 
-        add_row = QHBoxLayout()
-        add_row.setSpacing(6)
+        number_form = QGridLayout()
+        number_form.setHorizontalSpacing(10)
+        number_form.setVerticalSpacing(8)
+        number_form.setColumnStretch(0, 2)
+        number_form.setColumnStretch(1, 1)
+        number_form.setColumnStretch(2, 1)
         self.new_number = QLineEdit()
-        self.new_number.setPlaceholderText("номер")
-        add_row.addWidget(self.new_number, 2)
+        self.new_number.setPlaceholderText("Например, 0314")
         self.new_from = QLineEdit()
-        self.new_from.setPlaceholderText("с (2008)")
-        add_row.addWidget(self.new_from, 1)
+        self.new_from.setPlaceholderText("2001 или 2001-05")
+        self.new_from.setMaxLength(10)
         self.new_to = QLineEdit()
-        self.new_to.setPlaceholderText("по (2014)")
-        add_row.addWidget(self.new_to, 1)
-        self.add_number_btn = QPushButton("+")
-        self.add_number_btn.setFixedWidth(28)
-        self.add_number_btn.setToolTip("Добавить номер в историю")
+        self.new_to.setPlaceholderText("2010 или 2010-12")
+        self.new_to.setMaxLength(10)
+        number_form.addLayout(_field("Номер", self.new_number), 0, 0)
+        number_form.addLayout(_field("С", self.new_from), 0, 1)
+        number_form.addLayout(_field("По", self.new_to), 0, 2)
+        history_layout.addLayout(number_form)
+
+        history_actions = QHBoxLayout()
+        history_actions.setSpacing(8)
+        self.add_number_btn = QPushButton("+ Добавить номер")
+        self.add_number_btn.setObjectName("Ghost")
+        self.add_number_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_number_btn.clicked.connect(self._on_add_number)
-        add_row.addWidget(self.add_number_btn)
-        self.remove_number_btn = QPushButton("−")
-        self.remove_number_btn.setFixedWidth(28)
-        self.remove_number_btn.setToolTip("Убрать выбранный номер")
+        self.add_number_btn.setEnabled(False)
+        history_actions.addWidget(self.add_number_btn)
+        history_actions.addStretch(1)
+        self.remove_number_btn = QPushButton("Удалить выбранный")
+        self.remove_number_btn.setObjectName("Ghost")
+        self.remove_number_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.remove_number_btn.clicked.connect(self._on_remove_number)
-        add_row.addWidget(self.remove_number_btn)
-        numbers_layout.addLayout(add_row)
-        root.addWidget(numbers_box)
+        self.remove_number_btn.setEnabled(False)
+        history_actions.addWidget(self.remove_number_btn)
+        history_layout.addLayout(history_actions)
+        content_layout.addWidget(history_card)
+        content_layout.addStretch(1)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        footer.addStretch(1)
+        self.cancel_btn = QPushButton("Отмена")
+        self.cancel_btn.setObjectName("Ghost")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self.reject)
+        footer.addWidget(self.cancel_btn)
+        self.save_btn = QPushButton("Создать карточку" if vehicle is None else "Сохранить")
+        self.save_btn.setObjectName("Primary")
+        self.save_btn.setDefault(True)
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_btn.clicked.connect(self.accept)
+        footer.addWidget(self.save_btn)
+        root.addLayout(footer)
+
+        self.new_number.textChanged.connect(
+            lambda text: self.add_number_btn.setEnabled(bool(text.strip()))
+        )
+        self.new_number.returnPressed.connect(self._on_add_number)
+        self.numbers_list.itemSelectionChanged.connect(self._update_history_actions)
         self._reload_numbers()
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        self.model_combo.lineEdit().setCursorPosition(0)
+        self.depot_combo.lineEdit().setCursorPosition(0)
 
-    # -- number history ------------------------------------------------------
+    def _update_history_actions(self) -> None:
+        self.remove_number_btn.setEnabled(self.numbers_list.currentRow() >= 0)
+
     @staticmethod
     def _number_text(entry: dict) -> str:
         text = entry["fleet_number"]
         start, end = entry.get("valid_from"), entry.get("valid_to")
         if start or end:
-            text += f"  ({start or '…'} — {end or '…'})"
+            text += f"   {start or '…'} — {end or '…'}"
         return text
 
     def _reload_numbers(self) -> None:
         self.numbers_list.clear()
         for entry in self._numbers:
-            item = QListWidgetItem(self._number_text(entry))
+            self.numbers_list.addItem(QListWidgetItem(self._number_text(entry)))
+        if not self._numbers:
+            item = QListWidgetItem("Прежние номера не добавлены")
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.numbers_list.addItem(item)
+        self._update_history_actions()
 
     def _on_add_number(self) -> None:
         number = self.new_number.text().strip()
         if not number:
             return
-        entry = {
-            "fleet_number": number,
-            "valid_from": self.new_from.text().strip() or None,
-            "valid_to": self.new_to.text().strip() or None,
-        }
-        self._numbers.append(entry)
+        start = self.new_from.text().strip() or None
+        end = self.new_to.text().strip() or None
+        if start and end and start > end:
+            QMessageBox.warning(
+                self,
+                "История номеров",
+                "Начало периода не может быть позже его окончания.",
+            )
+            return
+        if any(
+            entry["fleet_number"].casefold() == number.casefold()
+            and entry.get("valid_from") == start
+            and entry.get("valid_to") == end
+            for entry in self._numbers
+        ):
+            QMessageBox.information(
+                self, "История номеров", "Такой номер с этим периодом уже добавлен."
+            )
+            return
+        self._numbers.append(
+            {"fleet_number": number, "valid_from": start, "valid_to": end}
+        )
         self.new_number.clear()
         self.new_from.clear()
         self.new_to.clear()
         self._reload_numbers()
+        self.numbers_list.setCurrentRow(len(self._numbers) - 1)
 
     def _on_remove_number(self) -> None:
         row = self.numbers_list.currentRow()
@@ -293,61 +346,48 @@ class VehicleCardDialog(_ThemedDialog):
             self._removed_number_ids.append(entry["id"])
         self._reload_numbers()
 
-    # -- saving --------------------------------------------------------------
     def _resolve_model_id(self) -> Optional[int]:
         text = self.model_combo.currentText().strip()
         if not text or text == "— без модели —":
             return None
+        index = self.model_combo.currentIndex()
+        if index >= 0 and self.model_combo.itemText(index) == text:
+            selected = self.model_combo.itemData(index)
+            if selected is not None:
+                return int(selected)
         existing = self._model_names.get(text)
         if existing is not None:
             return existing
-        model = self.catalog.create_vehicle_model(
-            text, self.type_combo.currentData()
-        )
-        return model.id
+        return self.catalog.create_vehicle_model(text).id
 
     def _resolve_depot_id(self) -> Optional[int]:
         text = self.depot_combo.currentText().strip()
         if not text or text == "— без парка —":
             return None
+        index = self.depot_combo.currentIndex()
+        if index >= 0 and self.depot_combo.itemText(index) == text:
+            selected = self.depot_combo.itemData(index)
+            if selected is not None:
+                return int(selected)
         existing = self._depot_names.get(text)
         if existing is not None:
             return existing
         depot = self.catalog.create_depot(text, city=self.city.text().strip() or None)
         return depot.id
 
-    @staticmethod
-    def _parse_year(edit: QLineEdit, label: str) -> Optional[int]:
-        text = edit.text().strip()
-        if not text:
-            return None
-        try:
-            return int(text)
-        except ValueError:
-            raise ValueError(f"Поле «{label}» должно содержать год числом.")
-
     def accept(self) -> None:
         number = self.fleet_number.text().strip()
         if not number:
             QMessageBox.warning(self, "Карточка техники", "Укажите бортовой номер.")
-            return
-        try:
-            year_built = self._parse_year(self.year_built, "построен")
-            year_withdrawn = self._parse_year(self.year_withdrawn, "списан")
-        except ValueError as exc:
-            QMessageBox.warning(self, "Карточка техники", str(exc))
+            self.fleet_number.setFocus()
             return
 
         fields = dict(
             model_id=self._resolve_model_id(),
             depot_id=self._resolve_depot_id(),
             fleet_number=number,
-            vin=self.vin.text().strip() or None,
             city=self.city.text().strip() or None,
             city_confirmed=self.city_confirmed.isChecked(),
-            year_built=year_built,
-            year_withdrawn=year_withdrawn,
-            status=self.status_combo.currentData(),
             notes=self.notes.toPlainText().strip() or None,
         )
         if self.vehicle is None:
@@ -358,8 +398,8 @@ class VehicleCardDialog(_ThemedDialog):
         for number_id in self._removed_number_ids:
             self.catalog.delete_vehicle_number(number_id)
         existing = {
-            n.fleet_number
-            for n in self.catalog.list_vehicle_numbers(self.vehicle.id)
+            item.fleet_number
+            for item in self.catalog.list_vehicle_numbers(self.vehicle.id)
         }
         for entry in self._numbers:
             if entry.get("id") is None and entry["fleet_number"] not in existing:
@@ -373,35 +413,49 @@ class VehicleCardDialog(_ThemedDialog):
 
 
 class VehicleAssignDialog(_ThemedDialog):
-    """Link vehicles to a photo: check cards, create missing ones on the fly."""
+    """Link vehicles to a photo, with search and selection across depots."""
 
     def __init__(self, catalog: Catalog, photo: Photo, parent=None):
         super().__init__(parent)
         self.catalog = catalog
         self.photo = photo
         self.setWindowTitle("Техника на снимке")
-        self.resize(440, 540)
+        self.setMinimumSize(500, 540)
+        self.resize(580, 660)
 
         linked = catalog.get_photo_vehicles(photo.id)
-        self._checked: set[int] = {v.id for v in linked}
-        self._roles: dict[int, Optional[str]] = {v.id: v.photo_role for v in linked}
+        self._checked: set[int] = {vehicle.id for vehicle in linked}
+        self._roles: dict[int, Optional[str]] = {
+            vehicle.id: vehicle.photo_role for vehicle in linked
+        }
         self._checks: dict[int, QCheckBox] = {}
         self._entries: list[tuple[QGroupBox, list[tuple[QCheckBox, str]]]] = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setSpacing(10)
+        root.setContentsMargins(22, 20, 22, 18)
+        root.setSpacing(14)
 
-        title = QLabel(f"Техника на «{photo.file_name}»")
+        title = QLabel("Техника на снимке")
         title.setObjectName("DialogTitle")
-        title.setWordWrap(True)
         root.addWidget(title)
+        subtitle = QLabel(photo.file_name)
+        subtitle.setObjectName("Muted")
+        subtitle.setTextFormat(Qt.TextFormat.PlainText)
+        subtitle.setWordWrap(True)
+        root.addWidget(subtitle)
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Номер, модель, парк, старый номер…")
-        self._clear_action = self.search.addAction(
-            icons.clear_icon(), QLineEdit.ActionPosition.TrailingPosition
+        self.search.setObjectName("SearchField")
+        self.search.setPlaceholderText("Номер, модель, парк или прежний номер")
+        self.search.addAction(
+            icons.search_icon(theme_manager().palette.muted),
+            QLineEdit.ActionPosition.LeadingPosition,
         )
+        self._clear_action = self.search.addAction(
+            icons.clear_icon(theme_manager().palette.muted),
+            QLineEdit.ActionPosition.TrailingPosition,
+        )
+        self._clear_action.setToolTip("Очистить поиск")
         self._clear_action.setVisible(False)
         self._clear_action.triggered.connect(self.search.clear)
         self.search.textChanged.connect(
@@ -410,33 +464,57 @@ class VehicleAssignDialog(_ThemedDialog):
         self.search.textChanged.connect(self._apply_filter)
         root.addWidget(self.search)
 
+        selection_row = QHBoxLayout()
+        selection_row.setSpacing(6)
+        self.selection_label = QLabel()
+        self.selection_label.setObjectName("Muted")
+        selection_row.addWidget(self.selection_label)
+        selection_row.addStretch(1)
+        self.select_visible_btn = QPushButton("Выбрать видимые")
+        self.select_visible_btn.setObjectName("CompactGhost")
+        self.select_visible_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.select_visible_btn.clicked.connect(self._select_visible)
+        selection_row.addWidget(self.select_visible_btn)
+        self.clear_selection_btn = QPushButton("Снять отметки")
+        self.clear_selection_btn.setObjectName("CompactGhost")
+        self.clear_selection_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clear_selection_btn.clicked.connect(self._clear_selection)
+        selection_row.addWidget(self.clear_selection_btn)
+        root.addLayout(selection_row)
+
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._content = QWidget()
         self._content_layout = QVBoxLayout(self._content)
-        self._content_layout.setContentsMargins(0, 0, 0, 0)
-        self._content_layout.setSpacing(8)
+        self._content_layout.setContentsMargins(0, 2, 0, 2)
+        self._content_layout.setSpacing(10)
         self.scroll.setWidget(self._content)
         root.addWidget(self.scroll, 1)
 
-        new_row = QHBoxLayout()
-        new_row.addStretch(1)
-        self.new_vehicle_btn = QPushButton("Новая карточка…")
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.new_vehicle_btn = QPushButton("+ Новая карточка")
         self.new_vehicle_btn.setObjectName("Ghost")
+        self.new_vehicle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.new_vehicle_btn.clicked.connect(self._on_new_vehicle)
-        new_row.addWidget(self.new_vehicle_btn)
-        root.addLayout(new_row)
-
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
+        footer.addWidget(self.new_vehicle_btn)
+        footer.addStretch(1)
+        self.cancel_btn = QPushButton("Отмена")
+        self.cancel_btn.setObjectName("Ghost")
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self.reject)
+        footer.addWidget(self.cancel_btn)
+        self.save_btn = QPushButton("Сохранить")
+        self.save_btn.setObjectName("Primary")
+        self.save_btn.setDefault(True)
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_btn.clicked.connect(self.accept)
+        footer.addWidget(self.save_btn)
+        root.addLayout(footer)
 
         self._rebuild()
 
-    # -- content -----------------------------------------------------------
     def _rebuild(self) -> None:
         if self._checks:
             self._checked = self._selected_ids()
@@ -455,46 +533,93 @@ class VehicleAssignDialog(_ThemedDialog):
             groups.setdefault(key, []).append(vehicle)
 
         for key in sorted(groups):
-            box = QGroupBox(key)
+            box = QGroupBox(f"{key}  ·  {len(groups[key])}")
             inner = QVBoxLayout(box)
-            inner.setSpacing(3)
+            inner.setContentsMargins(8, 12, 8, 8)
+            inner.setSpacing(6)
             entries: list[tuple[QCheckBox, str]] = []
             for vehicle in groups[key]:
-                cb = QCheckBox(vehicle_label(vehicle))
-                cb.setChecked(vehicle.id in self._checked)
-                self._checks[vehicle.id] = cb
-                inner.addWidget(cb)
-                entries.append((cb, vehicle_label(vehicle).lower()))
+                checkbox = QCheckBox(vehicle_label(vehicle))
+                checkbox.setObjectName("VehicleChoice")
+                checkbox.setChecked(vehicle.id in self._checked)
+                checkbox.setToolTip(f"{key}\n{vehicle.photo_count} фото")
+                checkbox.toggled.connect(self._update_selection_ui)
+                self._checks[vehicle.id] = checkbox
+                inner.addWidget(checkbox)
+                historic = self.catalog.list_vehicle_numbers(vehicle.id)
+                search_text = " ".join(
+                    [vehicle_label(vehicle), key]
+                    + [number.fleet_number for number in historic]
+                ).casefold()
+                entries.append((checkbox, search_text))
             self._entries.append((box, entries))
             self._content_layout.addWidget(box)
 
         if not groups:
-            hint = QLabel("Карточек пока нет. Нажмите «Новая карточка…».")
-            hint.setObjectName("Muted")
-            self._content_layout.addWidget(hint)
+            empty_card, empty_layout = _card(
+                "Карточек пока нет",
+                "Создайте первую карточку — она сразу будет выбрана для этого снимка.",
+            )
+            empty_layout.addStretch(1)
+            self._content_layout.addWidget(empty_card)
 
+        self.no_results = QLabel("По вашему запросу ничего не найдено")
+        self.no_results.setObjectName("Muted")
+        self.no_results.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.no_results.setWordWrap(True)
+        self.no_results.hide()
+        self._content_layout.addWidget(self.no_results)
         self._content_layout.addStretch(1)
         self._apply_filter(self.search.text())
+        self._update_selection_ui()
 
     def _selected_ids(self) -> set[int]:
-        return {vid for vid, cb in self._checks.items() if cb.isChecked()}
+        return {
+            vehicle_id
+            for vehicle_id, checkbox in self._checks.items()
+            if checkbox.isChecked()
+        }
 
     def _apply_filter(self, text: str) -> None:
-        needle = text.strip().lower()
+        needle = text.strip().casefold()
+        visible_total = 0
         for box, entries in self._entries:
             visible = 0
-            for cb, name in entries:
-                match = not needle or needle in name
-                cb.setVisible(match)
+            for checkbox, search_text in entries:
+                match = not needle or needle in search_text
+                checkbox.setVisible(match)
                 if match:
                     visible += 1
             box.setVisible(visible > 0)
+            visible_total += visible
+        self.no_results.setVisible(bool(self._entries) and visible_total == 0)
+        self.select_visible_btn.setEnabled(visible_total > 0)
 
-    # -- actions -----------------------------------------------------------
+    def _update_selection_ui(self) -> None:
+        self._checked = self._selected_ids()
+        count = len(self._checked)
+        self.selection_label.setText(f"Выбрано: {count}")
+        self.clear_selection_btn.setEnabled(count > 0)
+
+    def _select_visible(self) -> None:
+        for box, entries in self._entries:
+            if box.isHidden():
+                continue
+            for checkbox, _ in entries:
+                if not checkbox.isHidden():
+                    checkbox.setChecked(True)
+        self._update_selection_ui()
+
+    def _clear_selection(self) -> None:
+        for checkbox in self._checks.values():
+            checkbox.setChecked(False)
+        self._update_selection_ui()
+
     def _on_new_vehicle(self) -> None:
         dialog = VehicleCardDialog(self.catalog, parent=self)
         if dialog.exec() and dialog.vehicle is not None:
             self._checked = self._selected_ids() | {dialog.vehicle.id}
+            self._checks.clear()
             self._rebuild()
 
     def accept(self) -> None:

@@ -20,7 +20,6 @@ from . import paths
 from .database import Database
 from .geo import is_valid
 from .models import (
-    VEHICLE_STATUSES,
     VEHICLE_TYPES,
     Depot,
     Library,
@@ -936,19 +935,13 @@ class Catalog:
         fleet_number: str,
         model_id: int | None = None,
         depot_id: int | None = None,
-        vin: str | None = None,
         city: str | None = None,
         city_confirmed: bool = False,
-        year_built: int | None = None,
-        year_withdrawn: int | None = None,
-        status: str = "unknown",
         notes: str | None = None,
     ) -> Vehicle:
         fleet_number = fleet_number.strip()
         if not fleet_number:
             raise ValueError("fleet number must not be empty")
-        if status not in VEHICLE_STATUSES:
-            raise ValueError(f"unknown vehicle status: {status!r}")
         # Same identity key as the idx_vehicles_unique index: reuse the card
         # instead of failing when the number + depot/city already exists.
         existing = self.db.query_one(
@@ -964,13 +957,11 @@ class Catalog:
         if existing:
             return self.get_vehicle(int(existing["id"]))
         cur = self.db.execute(
-            "INSERT INTO vehicles(model_id, depot_id, fleet_number, vin, city, "
-            "city_confirmed, year_built, year_withdrawn, status, notes, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO vehicles(model_id, depot_id, fleet_number, city, "
+            "city_confirmed, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
-                model_id, depot_id, fleet_number, vin, city,
-                1 if city_confirmed else 0,
-                year_built, year_withdrawn, status, notes, now_iso(),
+                model_id, depot_id, fleet_number, city,
+                1 if city_confirmed else 0, notes, now_iso(),
             ),
         )
         self.db.commit()
@@ -997,8 +988,8 @@ class Catalog:
         model_id: int | None = None,
         text: str | None = None,
     ) -> list[Vehicle]:
-        """List vehicle cards, optionally filtered by depot/model or a free-text
-        search over number (including historic numbers), VIN, model, depot, city.
+        """List vehicle cards filtered by depot/model or a free-text search over
+        current and historic numbers, model, depot, group and city.
         """
         where: list[str] = []
         params: list = []
@@ -1012,14 +1003,14 @@ class Catalog:
             needle = f"%{text.strip().lower()}%"
             where.append(
                 "("
-                "py_lower(v.fleet_number) LIKE ? OR py_lower(v.vin) LIKE ? OR "
+                "py_lower(v.fleet_number) LIKE ? OR "
                 "py_lower(v.city) LIKE ? OR py_lower(m.name) LIKE ? OR "
                 "py_lower(d.name) LIKE ? OR py_lower(d.group_name) LIKE ? OR "
                 "EXISTS (SELECT 1 FROM vehicle_numbers vn "
                 "WHERE vn.vehicle_id = v.id AND py_lower(vn.fleet_number) LIKE ?)"
                 ")"
             )
-            params.extend([needle] * 7)
+            params.extend([needle] * 6)
         sql = self._VEHICLE_SELECT
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -1030,8 +1021,8 @@ class Catalog:
         self._update_fields(
             "vehicles", vehicle_id, fields,
             allowed={
-                "model_id", "depot_id", "fleet_number", "vin", "city",
-                "city_confirmed", "year_built", "year_withdrawn", "status", "notes",
+                "model_id", "depot_id", "fleet_number", "city",
+                "city_confirmed", "notes",
             },
         )
         self.db.execute(
@@ -1053,8 +1044,6 @@ class Catalog:
             raise ValueError(f"Unknown {table} column(s): {', '.join(sorted(unknown))}")
         if "vehicle_type" in fields and fields["vehicle_type"] not in VEHICLE_TYPES:
             raise ValueError(f"unknown vehicle type: {fields['vehicle_type']!r}")
-        if "status" in fields and fields["status"] not in VEHICLE_STATUSES:
-            raise ValueError(f"unknown vehicle status: {fields['status']!r}")
         if not fields:
             return
         cols = ", ".join(f"{k} = ?" for k in fields)
@@ -1236,12 +1225,8 @@ def _row_to_vehicle(r: sqlite3.Row) -> Vehicle:
         fleet_number=r["fleet_number"],
         model_id=r["model_id"],
         depot_id=r["depot_id"],
-        vin=r["vin"],
         city=r["city"],
         city_confirmed=bool(r["city_confirmed"]),
-        year_built=r["year_built"],
-        year_withdrawn=r["year_withdrawn"],
-        status=r["status"],
         notes=r["notes"],
         created_at=r["created_at"],
         updated_at=r["updated_at"],

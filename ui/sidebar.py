@@ -205,13 +205,22 @@ class Sidebar(GlassSurface):
         self.manage_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.manage_btn.clicked.connect(self.manage_tags_requested.emit)
         header.addWidget(self.manage_btn)
+
+        self.add_vehicle_btn = QPushButton("+")
+        self.add_vehicle_btn.setObjectName("PanelIconButton")
+        self.add_vehicle_btn.setFixedSize(26, 26)
+        self.add_vehicle_btn.setToolTip("Новая карточка техники")
+        self.add_vehicle_btn.setAccessibleName("Новая карточка техники")
+        self.add_vehicle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_vehicle_btn.clicked.connect(self.add_vehicle_requested.emit)
+        header.addWidget(self.add_vehicle_btn)
         root.addLayout(header)
 
         self.search = QLineEdit()
         self.search.setObjectName("SidebarSearch")
-        self.search.setPlaceholderText("Поиск по папкам и тегам")
-        self.search.setToolTip("Быстрый фильтр библиотек и тегов")
-        self.search.setAccessibleName("Поиск по папкам и тегам")
+        self.search.setPlaceholderText("Папки, теги и техника")
+        self.search.setToolTip("Быстрый фильтр библиотек, тегов и карточек техники")
+        self.search.setAccessibleName("Поиск по папкам, тегам и технике")
         self.search.setFixedHeight(28)
         self._search_action = self.search.addAction(
             icons.search_icon(theme_manager().palette.muted),
@@ -443,8 +452,7 @@ class Sidebar(GlassSurface):
                 )
 
             # Vehicles: one section grouped by depot (or city for depot-less
-            # cards).  Search goes through the catalogue so historic fleet
-            # numbers, VIN and group names match too.
+            # cards). Search also covers historic fleet numbers and group names.
             vehicles = self.catalog.list_vehicles(text=needle or None)
             if vehicles:
                 vehicle_root = self._section_item("Техника", len(vehicles))
@@ -470,10 +478,7 @@ class Sidebar(GlassSurface):
                             label,
                             payload=(KIND_VEHICLE, vehicle.id),
                             count=vehicle.photo_count,
-                            tooltip=(
-                                f"{key} · {vehicle.photo_count} фото"
-                                + (f"\nVIN: {vehicle.vin}" if vehicle.vin else "")
-                            ),
+                            tooltip=f"{key} · {vehicle.photo_count} фото",
                         )
             elif not searching:
                 vehicle_root = self._section_item("Техника", 0)

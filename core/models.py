@@ -79,16 +79,6 @@ VEHICLE_TYPES: tuple[str, ...] = (
     "other",
 )
 
-#: Lifecycle states of a vehicle card.
-VEHICLE_STATUSES: tuple[str, ...] = (
-    "active",
-    "withdrawn",
-    "sold",
-    "scrapped",
-    "unknown",
-)
-
-
 def is_supported(filename: str) -> bool:
     """Return ``True`` if *filename* has a supported photo extension."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
@@ -204,23 +194,17 @@ class Depot:
 class Vehicle:
     """A single vehicle card (one physical tram, bus, locomotive, ...).
 
-    Identity is ``fleet_number`` + depot (or city when no depot is known);
-    ``vin`` is the stable serial number that survives renumbering.  Historic
-    fleet numbers live in :class:`VehicleNumber` rows.
+    Identity is ``fleet_number`` + depot (or city when no depot is known).
+    Historic fleet numbers live in :class:`VehicleNumber` rows.
     """
 
     id: int
     fleet_number: str
     model_id: Optional[int] = None
     depot_id: Optional[int] = None
-    vin: Optional[str] = None
     city: Optional[str] = None
     #: 0 = city simply unknown (NULL is not "no city"), 1 = user confirmed it.
     city_confirmed: bool = False
-    year_built: Optional[int] = None
-    #: NULL = still in service, -1 = withdrawn with unknown year.
-    year_withdrawn: Optional[int] = None
-    status: str = "unknown"
     notes: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None

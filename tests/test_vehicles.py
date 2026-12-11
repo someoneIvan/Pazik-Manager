@@ -32,7 +32,9 @@ def test_fresh_database_has_vehicle_tables(catalog: Catalog):
     assert {
         "vehicle_models", "depots", "vehicles", "vehicle_numbers", "vehicle_photos",
     } <= tables
-    assert catalog.db.query_one("PRAGMA user_version")[0] == 4
+    columns = {row[1] for row in catalog.db.query("PRAGMA table_info(vehicles)")}
+    assert columns.isdisjoint({"vin", "year_built", "year_withdrawn", "status"})
+    assert catalog.db.query_one("PRAGMA user_version")[0] == 5
 
 
 def test_v3_database_gains_vehicle_tables(tmp_path):
@@ -62,8 +64,50 @@ def test_v3_database_gains_vehicle_tables(tmp_path):
     db.close()
 
     assert {"vehicles", "vehicle_photos", "vehicle_numbers"} <= tables
-    assert version == 4
+    assert version == 5
     assert photo_count == 1
+
+
+def test_v4_migration_drops_legacy_fields_and_preserves_cards(
+    catalog: Catalog, tmp_path
+):
+    vehicle = catalog.create_vehicle("1234", city="Москва", notes="Сохранить")
+    catalog.add_vehicle_number(vehicle.id, "0314")
+    photo_id = _photo(catalog, tmp_path)
+    catalog.add_vehicle_to_photo(photo_id, vehicle.id, role="tram")
+
+    for declaration in (
+        "vin TEXT",
+        "year_built INTEGER",
+        "year_withdrawn INTEGER",
+        "status TEXT NOT NULL DEFAULT 'unknown'",
+    ):
+        catalog.db.execute(f"ALTER TABLE vehicles ADD COLUMN {declaration}")
+    catalog.db.execute("CREATE INDEX idx_vehicles_vin ON vehicles(vin)")
+    catalog.db.execute(
+        "UPDATE vehicles SET vin = 'XTA123', year_built = 2001, "
+        "year_withdrawn = 2020, status = 'withdrawn' WHERE id = ?",
+        (vehicle.id,),
+    )
+    catalog.db.execute("PRAGMA user_version = 4")
+    catalog.db.commit()
+
+    migrated = Database(catalog.db.path)
+    columns = {row[1] for row in migrated.query("PRAGMA table_info(vehicles)")}
+    row = migrated.query_one("SELECT * FROM vehicles WHERE id = ?", (vehicle.id,))
+    assert columns.isdisjoint({"vin", "year_built", "year_withdrawn", "status"})
+    assert row["fleet_number"] == "1234"
+    assert row["notes"] == "Сохранить"
+    assert migrated.query_one(
+        "SELECT COUNT(*) AS c FROM vehicle_numbers WHERE vehicle_id = ?",
+        (vehicle.id,),
+    )["c"] == 1
+    assert migrated.query_one(
+        "SELECT role FROM vehicle_photos WHERE photo_id = ? AND vehicle_id = ?",
+        (photo_id, vehicle.id),
+    )["role"] == "tram"
+    assert migrated.query_one("PRAGMA user_version")[0] == 5
+    migrated.close()
 
 
 # ---------------------------------------------------------------------------
@@ -123,19 +167,17 @@ def test_vehicle_identity_is_number_plus_depot(catalog: Catalog):
 
 
 def test_vehicle_update_sets_updated_at(catalog: Catalog):
-    vehicle = catalog.create_vehicle("0314", status="active")
+    vehicle = catalog.create_vehicle("0314")
     assert vehicle.updated_at is None
 
-    catalog.update_vehicle(vehicle.id, status="withdrawn", year_withdrawn=2019, notes="списан")
+    catalog.update_vehicle(vehicle.id, notes="Особенности этой единицы")
     updated = catalog.get_vehicle(vehicle.id)
 
-    assert updated.status == "withdrawn"
-    assert updated.year_withdrawn == 2019
-    assert updated.notes == "списан"
+    assert updated.notes == "Особенности этой единицы"
     assert updated.updated_at is not None
 
 
-def test_invalid_type_and_status_rejected(catalog: Catalog):
+def test_invalid_type_and_removed_vehicle_fields_rejected(catalog: Catalog):
     with pytest.raises(ValueError):
         catalog.create_vehicle_model("X", "spaceship")
     vehicle = catalog.create_vehicle("1")
@@ -162,12 +204,11 @@ def test_search_finds_vehicle_by_historic_number(catalog: Catalog):
     ]
 
 
-def test_search_by_vin_model_and_group(catalog: Catalog):
+def test_search_by_model_and_group(catalog: Catalog):
     model = catalog.create_vehicle_model("Tatra T3", "tram")
     depot = catalog.create_depot("Парк №1", group_name="Мосгортранс")
-    vehicle = catalog.create_vehicle("1234", model_id=model.id, depot_id=depot.id, vin="XTA123")
+    vehicle = catalog.create_vehicle("1234", model_id=model.id, depot_id=depot.id)
 
-    assert catalog.list_vehicles(text="xta123")[0].id == vehicle.id
     assert catalog.list_vehicles(text="tatra")[0].id == vehicle.id
     assert catalog.list_vehicles(text="мосгортранс")[0].id == vehicle.id
 

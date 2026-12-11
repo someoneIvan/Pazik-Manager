@@ -806,10 +806,9 @@ class PhotoInfo(QWidget):
         chip.setObjectName("TagChip")
         chip.setFixedHeight(22)
         tooltip = vehicle_label(vehicle)
-        details = [vehicle.depot_name or vehicle.city, vehicle.vin]
-        extra = " · ".join(part for part in details if part)
-        if extra:
-            tooltip += f"\n{extra}"
+        location = vehicle.depot_name or vehicle.city
+        if location:
+            tooltip += f"\n{location}"
         chip.setToolTip(tooltip)
 
         h = QHBoxLayout(chip)

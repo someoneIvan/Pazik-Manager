@@ -42,7 +42,6 @@ def test_vehicle_card_dialog_creates_model_depot_and_history(qapp, populated):
     dialog = VehicleCardDialog(populated)
     dialog.fleet_number.setText("1234")
     dialog.model_combo.setEditText("Tatra T3")
-    dialog.type_combo.setCurrentIndex(dialog.type_combo.findData("tram"))
     dialog.depot_combo.setEditText("Парк №1")
     dialog.city.setText("Москва")
     dialog.new_number.setText("0314")
@@ -59,7 +58,12 @@ def test_vehicle_card_dialog_creates_model_depot_and_history(qapp, populated):
     assert saved.depot_name == "Парк №1"
     assert saved.city == "Москва"
     model = populated.get_vehicle_model(saved.model_id)
-    assert model.vehicle_type == "tram"
+    assert model.vehicle_type == "other"
+    assert not hasattr(dialog, "vin")
+    assert not hasattr(dialog, "year_built")
+    assert not hasattr(dialog, "year_withdrawn")
+    assert not hasattr(dialog, "status_combo")
+    assert not hasattr(dialog, "type_combo")
 
     numbers = populated.list_vehicle_numbers(vehicle.id)
     assert [(n.fleet_number, n.valid_from, n.valid_to) for n in numbers] == [
@@ -86,7 +90,14 @@ def test_vehicle_assign_dialog_links_and_preserves_roles(qapp, populated):
 
     dialog = VehicleAssignDialog(populated, photo)
     assert dialog._checks[tram.id].isChecked()
-    dialog._checks[bus.id].setChecked(True)
+
+    dialog.search.setText("2002")
+    assert dialog._checks[tram.id].isHidden()
+    assert not dialog._checks[bus.id].isHidden()
+    dialog._select_visible()
+    assert dialog._checks[bus.id].isChecked()
+    dialog.search.clear()
+    dialog._checks[tram.id].setChecked(True)
     dialog.accept()
 
     linked = {v.id: v.photo_role for v in populated.get_photo_vehicles(photo.id)}
