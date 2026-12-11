@@ -530,7 +530,7 @@ class Sidebar(GlassSurface):
                 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
             count_font = QFont(self.font())
-            count_font.setPixelSize(11)
+            count_font.setPixelSize(12)
             item.setFont(1, count_font)
             item.setForeground(1, QColor(pal.muted))
         if tooltip:
@@ -548,7 +548,7 @@ class Sidebar(GlassSurface):
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         item.setData(0, SECTION_ROLE, True)
         font = QFont(self.font())
-        font.setPixelSize(11)
+        font.setPixelSize(13)
         font.setWeight(QFont.Weight.DemiBold)
         font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.3)
         item.setFont(0, font)
@@ -559,7 +559,7 @@ class Sidebar(GlassSurface):
                 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
             count_font = QFont(self.font())
-            count_font.setPixelSize(10)
+            count_font.setPixelSize(12)
             item.setFont(1, count_font)
             item.setForeground(1, QColor(pal.muted))
         return item
@@ -577,7 +577,7 @@ class Sidebar(GlassSurface):
         item.setData(0, CATEGORY_ROLE, category.id)
         item.setIcon(0, icons.dot_icon(category.color))
         font = QFont(self.font())
-        font.setPixelSize(12)
+        font.setPixelSize(14)
         font.setWeight(QFont.Weight.Medium)
         item.setFont(0, font)
         item.setForeground(0, QColor(pal.text_secondary))
@@ -589,7 +589,7 @@ class Sidebar(GlassSurface):
             1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
         count_font = QFont(self.font())
-        count_font.setPixelSize(10)
+        count_font.setPixelSize(11)
         item.setFont(1, count_font)
         item.setForeground(1, QColor(pal.muted))
         return item
@@ -601,7 +601,7 @@ class Sidebar(GlassSurface):
         item = QTreeWidgetItem(parent, [text, ""])
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         font = QFont(self.font())
-        font.setPixelSize(11)
+        font.setPixelSize(12)
         font.setItalic(True)
         item.setFont(0, font)
         item.setForeground(0, QColor(pal.muted))

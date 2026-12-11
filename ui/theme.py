@@ -566,7 +566,7 @@ QLineEdit#SidebarSearch {{
     border-radius: 6px;
     padding: 3px 7px;
     color: {palette.text};
-    font-size: {FONT_PX_XS}px;
+    font-size: {FONT_PX_BASE_SM}px;
 }}
 
 QLineEdit#SidebarSearch:hover {{
@@ -818,6 +818,7 @@ QTreeWidget#SidebarTree {{
     outline: none;
     show-decoration-selected: 0;
     font-size: {FONT_PX_BASE_SM}px;
+    font-weight: 500;
 }}
 
 QTreeWidget#SidebarTree::item {{
