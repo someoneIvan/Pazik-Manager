@@ -117,6 +117,25 @@ def test_filter_date_defaults(qapp):
     assert panel.values()["date_from"] is None
 
 
+def test_filter_date_row_fits_without_overlap(qapp):
+    from ui.filters import FilterPanel
+
+    panel = FilterPanel()
+    panel.resize(320, 190)
+    panel.show()
+    panel.enable_to.setChecked(True)
+    qapp.processEvents()
+
+    for toggle, edit in (
+        (panel.enable_from, panel.date_from),
+        (panel.enable_to, panel.date_to),
+    ):
+        assert toggle.width() >= toggle.sizeHint().width()
+        assert edit.geometry().left() >= toggle.geometry().right() + 8
+        assert edit.width() <= 140
+    panel.close()
+
+
 def test_viewer_navigation(qapp, populated):
     from ui.viewer import ImageViewer
 

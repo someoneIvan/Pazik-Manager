@@ -100,7 +100,7 @@ class FilterPanel(QWidget):
         self.enable_from = QCheckBox("с")
         self.enable_from.setObjectName("FilterToggle")
         self.enable_from.setToolTip("Ограничить снизу")
-        self.enable_from.setFixedWidth(34)
+        self.enable_from.setFixedWidth(48)
         self.enable_from.toggled.connect(self._on_from_toggled)
         self.date_from = self._make_date_edit("Нижняя граница даты съёмки")
         content.addLayout(self._date_row(self.enable_from, self.date_from))
@@ -108,7 +108,7 @@ class FilterPanel(QWidget):
         self.enable_to = QCheckBox("по")
         self.enable_to.setObjectName("FilterToggle")
         self.enable_to.setToolTip("Ограничить сверху")
-        self.enable_to.setFixedWidth(34)
+        self.enable_to.setFixedWidth(48)
         self.enable_to.toggled.connect(self._on_to_toggled)
         self.date_to = self._make_date_edit("Верхняя граница даты съёмки")
         content.addLayout(self._date_row(self.enable_to, self.date_to))
@@ -140,7 +140,8 @@ class FilterPanel(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
         row.addWidget(toggle, 0, Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(date_edit, 1)
+        row.addWidget(date_edit, 0)
+        row.addStretch(1)
         return row
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
@@ -175,11 +176,7 @@ class FilterPanel(QWidget):
         edit.setDisplayFormat("dd.MM.yyyy")
         edit.setDateRange(_MIN_DATE, QDate(2999, 12, 31))
         edit.setSpecialValueText("—")
-        edit.setFixedHeight(30)
-        edit.setMinimumWidth(100)
-        edit.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
+        edit.setFixedSize(136, 30)
         edit.setToolTip(tooltip)
         # Start at the minimum so the editor shows "—" while disabled.
         edit.setDate(_MIN_DATE)
