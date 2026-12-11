@@ -640,6 +640,31 @@ def expand_icon(color: Optional[str] = None) -> QIcon:
 
 
 @lru_cache(maxsize=None)
+def _external_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        # A frame open at the top-right corner with an arrow escaping up-right.
+        frame = QPainterPath()
+        frame.moveTo(13.5, 5.0)
+        frame.lineTo(6.5, 5.0)
+        frame.quadTo(4.5, 5.0, 4.5, 7.0)
+        frame.lineTo(4.5, 17.5)
+        frame.quadTo(4.5, 19.5, 6.5, 19.5)
+        frame.lineTo(17.0, 19.5)
+        frame.quadTo(19.0, 19.5, 19.0, 17.5)
+        frame.lineTo(19.0, 11.0)
+        p.drawPath(frame)
+        p.drawLine(QPointF(10.8, 13.2), QPointF(18.6, 5.4))
+        p.drawLine(QPointF(12.8, 5.4), QPointF(18.6, 5.4))
+        p.drawLine(QPointF(18.6, 5.4), QPointF(18.6, 11.2))
+
+    return _render(draw, color)
+
+
+def external_icon(color: Optional[str] = None) -> QIcon:
+    return _external_cached(_resolve(color, "text_secondary"))
+
+
+@lru_cache(maxsize=None)
 def dot_icon(color: str) -> QIcon:
     """Filled colour dot used as a tag/category bullet."""
     pixmap = QPixmap(_SIZE, _SIZE)

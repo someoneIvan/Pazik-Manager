@@ -46,7 +46,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from core import thumbnail
+from core import editors, thumbnail
 from core.catalog import Catalog, PhotoQuery
 from core.models import Photo
 from core.tile_providers import YANDEX_API_TERMS_URL, YANDEX_TERMS_URL
@@ -268,6 +268,7 @@ class MainWindow(QMainWindow):
         self.photo_info.vehicles_changed.connect(self._on_vehicles_changed)
         self.photo_info.open_requested.connect(self._open_viewer)
         self.photo_info.explorer_requested.connect(self._show_in_explorer_by_id)
+        self.photo_info.open_in_requested.connect(self._open_in_editor)
         self.photo_info.geo_changed.connect(self._on_geo_changed)
 
         right = GlassSurface(role="right_panel")
@@ -1212,6 +1213,29 @@ class MainWindow(QMainWindow):
             subprocess.Popen(["explorer", f"/select,{path}"])
         else:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+
+    def _open_in_editor(self, photo_id: int, editor_key: str) -> None:
+        photo = self.catalog.get_photo(photo_id)
+        editor = editors.find_editor(editor_key)
+        if photo is None or editor is None:
+            return
+        if not Path(photo.path).exists():
+            self._info("Файл", "Файл не найден на диске.")
+            return
+        try:
+            editors.open_in_editor(editor, photo.path)
+        except OSError as exc:
+            self._info(
+                "Открыть в редакторе",
+                f"Не удалось запустить {editor.name}:\n{exc}",
+            )
+            return
+        if editor.accepts_file:
+            self.statusBar().showMessage(f"{editor.name}: {photo.file_name}", 8000)
+        else:
+            # Lightroom ignores image paths on the command line — it only
+            # starts, and the user imports the file from there.
+            self.statusBar().showMessage(f"Запущен {editor.name}", 5000)
 
     def _on_gallery_context_action(self, action: str, photo_id: int) -> None:
         if action == ACTION_OPEN:

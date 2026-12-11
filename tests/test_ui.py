@@ -163,6 +163,22 @@ def test_photo_info_shows_and_clears_geotag(qapp, populated):
     panel.close()
 
 
+def test_photo_info_open_in_button_follows_selection(qapp, populated):
+    """The «Открыть в…» button is only active while a photo is selected."""
+    from ui.photo_info import PhotoInfo
+
+    panel = PhotoInfo(populated)
+    assert not panel.open_in_btn.isEnabled()
+
+    photo = populated.search(PhotoQuery())[0]
+    panel.set_photo(photo)
+    assert panel.open_in_btn.isEnabled()
+
+    panel.set_photo(None)
+    assert not panel.open_in_btn.isEnabled()
+    panel.close()
+
+
 def test_geo_dialog_reads_pasted_link_on_save(qapp):
     from ui.geo_dialog import GeoTagDialog
 

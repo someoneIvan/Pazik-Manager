@@ -7,8 +7,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QFileInfo, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import (
+    QAction,
     QColor,
     QImage,
     QImageReader,
@@ -18,10 +19,12 @@ from PyQt6.QtGui import (
     QPixmap,
 )
 from PyQt6.QtWidgets import (
+    QFileIconProvider,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLayout,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -29,7 +32,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from core import paths, thumbnail
+from core import editors, paths, thumbnail
 from core.catalog import Catalog
 from core.geo import format_decimal, format_dms, is_valid
 from core.models import RASTER_EXTENSIONS, Photo, Tag, Vehicle
@@ -193,6 +196,8 @@ class PhotoInfo(QWidget):
     vehicles_changed = pyqtSignal()
     open_requested = pyqtSignal(int)
     explorer_requested = pyqtSignal(int)
+    #: (photo id, editor key) — open the file in an external editor.
+    open_in_requested = pyqtSignal(int, str)
     #: Coordinates of the current photo changed (map editor or dialog).
     geo_changed = pyqtSignal(int)
 
@@ -244,6 +249,16 @@ class PhotoInfo(QWidget):
         self.explorer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.explorer_btn.clicked.connect(self._on_explorer_clicked)
         header_row.addWidget(self.explorer_btn)
+
+        self.open_in_btn = QPushButton()
+        self.open_in_btn.setObjectName("PanelIconButton")
+        self.open_in_btn.setFixedSize(26, 26)
+        self.open_in_btn.setIconSize(QSize(14, 14))
+        self.open_in_btn.setToolTip("Открыть во внешнем редакторе…")
+        self.open_in_btn.setAccessibleName("Открыть во внешнем редакторе")
+        self.open_in_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_in_btn.clicked.connect(self._on_open_in_clicked)
+        header_row.addWidget(self.open_in_btn)
         root.addWidget(self.header_widget)
 
         self.summary = QLabel("")
@@ -474,6 +489,7 @@ class PhotoInfo(QWidget):
         )
         self.open_btn.setIcon(icons.open_photo_icon(palette.accent))
         self.explorer_btn.setIcon(icons.folder_icon(palette.text_secondary))
+        self.open_in_btn.setIcon(icons.external_icon(palette.text_secondary))
         self.geo_clear_btn.setIcon(icons.trash_icon(palette.muted))
         self.geo_expand_btn.setIcon(icons.expand_icon(palette.muted))
         self.geo_edit_btn.setIcon(icons.pin_icon(palette.text_secondary))
@@ -582,7 +598,13 @@ class PhotoInfo(QWidget):
         self._set_details_visible(False)
 
     def _set_enabled(self, enabled: bool) -> None:
-        for widget in (self.add_tag_btn, self.add_vehicle_btn, self.open_btn, self.explorer_btn):
+        for widget in (
+            self.add_tag_btn,
+            self.add_vehicle_btn,
+            self.open_btn,
+            self.explorer_btn,
+            self.open_in_btn,
+        ):
             widget.setEnabled(enabled)
         self._update_geo_actions()
 
@@ -1052,6 +1074,36 @@ class PhotoInfo(QWidget):
     def _on_explorer_clicked(self) -> None:
         if self._photo is not None:
             self.explorer_requested.emit(self._photo.id)
+
+    def _on_open_in_clicked(self) -> None:
+        """Show the menu of detected editors under the button."""
+        photo = self._photo
+        if photo is None:
+            return
+        menu = QMenu(self)
+        found = editors.detect_editors()
+        if not found:
+            placeholder = QAction("Редакторы не найдены", menu)
+            placeholder.setEnabled(False)
+            menu.addAction(placeholder)
+        for editor in found:
+            action = QAction(editor.name, menu)
+            icon = self._exe_icon(editor.path)
+            if icon is not None:
+                action.setIcon(icon)
+            action.triggered.connect(
+                lambda _checked=False, key=editor.key: self.open_in_requested.emit(
+                    photo.id, key
+                )
+            )
+            menu.addAction(action)
+        menu.exec(self.open_in_btn.mapToGlobal(self.open_in_btn.rect().bottomLeft()))
+
+    @staticmethod
+    def _exe_icon(exe_path: str):
+        """The editor's own application icon, if Windows can provide one."""
+        icon = QFileIconProvider().icon(QFileInfo(exe_path))
+        return None if icon.isNull() else icon
 
     # -- helpers -----------------------------------------------------------
     def _clear_tags(self) -> None:
