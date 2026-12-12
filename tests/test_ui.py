@@ -149,6 +149,62 @@ def test_viewer_navigation(qapp, populated):
     viewer.close()
 
 
+def test_viewer_loads_image_on_show(qapp, populated):
+    from PyQt6.QtCore import Qt
+    from ui.viewer import ImageViewer
+
+    photos = populated.search(PhotoQuery())
+    viewer = ImageViewer(photos, 0)
+    assert viewer.windowFlags() & Qt.WindowType.WindowMinimizeButtonHint
+    assert not viewer.isModal()
+    assert not viewer.view.has_image()
+
+    viewer.show()
+    qapp.processEvents()
+    assert viewer.isVisible()
+    assert viewer.view.has_image()
+    viewer.close()
+
+
+def test_main_window_viewer_opens_independent_windows(qapp, populated):
+    from ui.main_window import MainWindow
+
+    window = MainWindow(populated)
+    window.show()
+    window._refresh_gallery()
+    first_id, second_id = window._photos[0].id, window._photos[1].id
+
+    window._open_viewer(first_id)
+    qapp.processEvents()
+    assert len(window._viewers) == 1
+    first = next(iter(window._viewers))
+    assert first.isVisible()
+    assert not first.isModal()
+    assert first.parent() is None
+    assert window.isEnabled()
+    assert first.title.text() == "a.jpg"
+
+    first.showMinimized()
+    qapp.processEvents()
+    window._open_viewer(second_id)
+    qapp.processEvents()
+    assert len(window._viewers) == 2
+    second = next(v for v in window._viewers if v is not first)
+    assert first.isMinimized()
+    assert second.isVisible()
+    assert not second.isMinimized()
+    assert second.title.text() == "b.jpg"
+
+    first.close()
+    assert len(window._viewers) == 1
+    assert second.isVisible()
+    second.close()
+    assert window._viewers == set()
+    qapp.processEvents()
+    window.close()
+    qapp.processEvents()
+
+
 def test_tag_dialogs_construct(qapp, populated):
     from ui.tag_editor import TagAssignDialog, TagManagerDialog
 

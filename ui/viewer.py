@@ -27,6 +27,7 @@ from PyQt6.QtGui import (
     QShortcut,
 )
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFrame,
     QGraphicsPixmapItem,
@@ -351,12 +352,14 @@ class ImageViewer(QDialog):
         self._syncing_zoom = False
         self._footer_floating = False
         self._was_maximized = False
+        self._load_scheduled = False
+        self._loaded_index: Optional[int] = None
 
         self.setWindowTitle("Просмотр фотографии")
-        self.setModal(True)
+        self.setModal(False)
         self.setMinimumSize(720, 480)
         self.setWindowFlags(
-            self.windowFlags()
+            Qt.WindowType.Window
             | Qt.WindowType.WindowMinimizeButtonHint
             | Qt.WindowType.WindowMaximizeButtonHint
             | Qt.WindowType.WindowCloseButtonHint
@@ -412,7 +415,19 @@ class ImageViewer(QDialog):
         self._refresh_icons(theme_manager().palette)
         theme_manager().changed.connect(self._on_theme_changed)
 
-        self._load()
+        self.set_photos(photos, index)
+
+    def set_photos(self, photos: list[Photo], index: int = 0) -> None:
+        """Switch the viewer to *photos* at *index* and reload the image."""
+        self._photos = photos
+        self._index = max(0, min(index, len(photos) - 1))
+        self._loaded_index = None
+        self._update_header()
+        if self._photos:
+            self._set_placeholder("Загрузка…")
+            self._schedule_load()
+        else:
+            self._load()
 
     def _build_footer(self) -> None:
         footer_l = QHBoxLayout(self.footer)
@@ -501,6 +516,11 @@ class ImageViewer(QDialog):
             height = int(self._settings.value("viewer/height", 820))
         except (TypeError, ValueError):
             width, height = 1200, 820
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            width = min(width, max(720, available.width() - 80))
+            height = min(height, max(480, available.height() - 80))
         self.resize(max(720, min(width, 10000)), max(480, min(height, 10000)))
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
@@ -519,6 +539,8 @@ class ImageViewer(QDialog):
         super().showEvent(event)
         cfg = theme_manager().config
         apply_win11_window_chrome(self, cfg.is_dark)
+        self.raise_()
+        self.activateWindow()
 
     # -- zoom controls -----------------------------------------------------
     def _on_view_zoomed(self, _percent: int) -> None:
@@ -556,15 +578,21 @@ class ImageViewer(QDialog):
         new_index = self._index + delta
         if 0 <= new_index < len(self._photos):
             self._index = new_index
-            self._load()
+            self._update_header()
+            if self._loaded_index != new_index:
+                self._set_placeholder("Загрузка…")
+                self._schedule_load()
 
-    def _load(self) -> None:
+    def _schedule_load(self) -> None:
+        if not self._load_scheduled:
+            self._load_scheduled = True
+            QTimer.singleShot(0, self._load)
+
+    def _update_header(self) -> None:
         if not self._photos:
             self.title.setText("Нет фотографии")
             self.counter.setText("")
-            self._set_placeholder("Нет фотографии")
             return
-
         photo = self._photos[self._index]
         self.title.setText(photo.file_name)
         self.title.setToolTip(photo.path)
@@ -573,6 +601,13 @@ class ImageViewer(QDialog):
         self.prev_btn.setEnabled(self._index > 0)
         self.next_btn.setEnabled(self._index < len(self._photos) - 1)
 
+    def _load(self) -> None:
+        self._load_scheduled = False
+        if not self._photos:
+            self._set_placeholder("Нет фотографии")
+            return
+
+        photo = self._photos[self._index]
         ext = Path(photo.path).suffix.lower().lstrip(".")
         if ext and ext not in RASTER_EXTENSIONS:
             from core import exiftool
@@ -583,7 +618,12 @@ class ImageViewer(QDialog):
                 )
                 return
 
-        pixmap = self._load_pixmap(photo)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            pixmap = self._load_pixmap(photo)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._loaded_index = self._index
         if pixmap is None or pixmap.isNull():
             self._set_placeholder(
                 "Файл недоступен"
@@ -592,6 +632,7 @@ class ImageViewer(QDialog):
             )
             return
 
+        self._update_header()
         self.view.set_pixmap(pixmap)
         self._set_zoom_enabled(True)
         self._sync_zoom_controls()

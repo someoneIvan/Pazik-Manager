@@ -129,6 +129,7 @@ class MainWindow(QMainWindow):
         self._active_worker: Optional[ScanWorker] = None
         self._closing = False
         self._was_maximized = False
+        self._viewers: set[ImageViewer] = set()
         self._palette = theme_manager().palette
 
         # Debounce query refreshes triggered by typing / filter changes.
@@ -1211,8 +1212,13 @@ class MainWindow(QMainWindow):
             photos.append(photo)
             index = len(photos) - 1
 
-        viewer = ImageViewer(photos, index, self)
-        viewer.exec()
+        viewer = ImageViewer(photos, index)
+        viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._viewers.add(viewer)
+        viewer.finished.connect(lambda *_: self._viewers.discard(viewer))
+        viewer.show()
+        viewer.raise_()
+        viewer.activateWindow()
 
     def _show_in_explorer_by_id(self, photo_id: int) -> None:
         photo = self.catalog.get_photo(photo_id)
@@ -1289,6 +1295,9 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------------- events
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         self._closing = True
+        for viewer in list(self._viewers):
+            viewer.close()
+        self._viewers.clear()
         self._refresh_timer.stop()
         if self._is_scanning():
             self._cancel_scan()
