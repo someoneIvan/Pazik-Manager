@@ -1,13 +1,17 @@
 """Thumbnail generation and caching.
 
 Thumbnails are rendered on a fixed 4:3 canvas and stored as JPEG files in the
-per-user cache directory.  The cache file name is derived from the source path +
-size + mtime, so editing/replacing a photo invalidates its thumbnail
-automatically while untouched photos reuse the cached version across scans.
+per-user cache directory.  Portrait shots (detected after applying the EXIF
+orientation) get the same canvas rotated — a vertical 3:4 — so they fill their
+frame instead of being squeezed into a landscape crop.  The cache file name is
+derived from the source path + size + mtime, so editing/replacing a photo
+invalidates its thumbnail automatically while untouched photos reuse the
+cached version across scans.
 
-Every thumbnail has exactly the same pixel size, which keeps the gallery a tidy
-grid of 4:3 rectangles.  Images that are not 4:3 are scaled to cover the canvas
-and their overflowing edges are cropped (centred), so nothing is distorted.
+Landscape thumbnails all share one pixel size and portrait thumbnails another,
+which keeps the gallery a tidy grid.  Images that are not exactly 4:3 (or 3:4)
+are scaled to cover the canvas and their overflowing edges are cropped
+(centred), so nothing is distorted.
 
 RAW files (CR2/CR3/NEF/ARW/DNG/...) are handled by extracting the camera's
 embedded preview with ExifTool and downscaling it with Pillow.  If a RAW has no
@@ -33,11 +37,12 @@ from .models import RASTER_EXTENSIONS
 log = logging.getLogger(__name__)
 
 #: Bump when the thumbnail rendering changes so old cache entries are ignored.
-CACHE_VERSION = "3"
+CACHE_VERSION = "4"
 
-#: Aspect ratio of every generated thumbnail (width / height).
+#: Aspect ratio of every generated thumbnail (long edge / short edge).
 THUMB_ASPECT = 4 / 3
-#: Height of a generated thumbnail in pixels; the width follows from the ratio.
+#: Height of a landscape thumbnail in pixels; the width follows from the
+#: ratio.  Portrait thumbnails swap the sides (300×400 instead of 400×300).
 THUMB_HEIGHT = 300
 THUMB_WIDTH = round(THUMB_HEIGHT * THUMB_ASPECT)  # 400
 #: Longest edge used when decoding the source image.
@@ -179,17 +184,22 @@ def _load_raw_preview(src: Path):
 def _write_thumbnail(image, out: Path) -> None:
     """Crop *image* to 4:3 (centre) and write it atomically to *out*.
 
-    The image is scaled so it *covers* the 4:3 canvas and the overflowing edges
-    are trimmed — nothing is squashed and no letterbox bars are added.  The crop
-    is centred, keeping the middle of the frame.
+    Portrait images get a vertical 3:4 canvas (``THUMB_HEIGHT`` ×
+    ``THUMB_WIDTH``); *image* arrives here already EXIF-transposed, so its
+    pixel sides reflect how the photo is actually displayed.  The image is
+    scaled so it *covers* the canvas and the overflowing edges are trimmed —
+    nothing is squashed and no letterbox bars are added.  The crop is centred,
+    keeping the middle of the frame.
     """
     if image.mode != "RGB":
         image = image.convert("RGB")
 
+    if image.height > image.width:
+        size = (THUMB_HEIGHT, THUMB_WIDTH)   # vertical 3:4
+    else:
+        size = (THUMB_WIDTH, THUMB_HEIGHT)   # horizontal 4:3
     # ``ImageOps.fit`` scales to cover the target box and centre-crops the rest.
-    canvas = ImageOps.fit(
-        image, (THUMB_WIDTH, THUMB_HEIGHT), method=Image.Resampling.LANCZOS
-    )
+    canvas = ImageOps.fit(image, size, method=Image.Resampling.LANCZOS)
 
     # Write to a unique temp file in the same directory, then replace.  This
     # prevents a concurrently-reading UI thread from seeing a partial JPEG.

@@ -185,6 +185,125 @@ def test_failed_metadata_read_keeps_known_location(catalog: Catalog, tmp_path, m
     assert (photo.latitude, photo.longitude) == (10.0, 20.0)
 
 
+def test_scan_stores_orientation_and_detects_portrait(catalog: Catalog, tmp_path):
+    lib = catalog.add_library(tmp_path)
+    make_jpeg(tmp_path / "portrait.jpg", size=(600, 800))
+    make_jpeg(tmp_path / "rotated.jpg", size=(800, 600), orientation=6)
+    Scanner(catalog).scan_library(lib)
+
+    photos = {p.file_name: p for p in catalog.search(PhotoQuery())}
+    assert photos["portrait.jpg"].is_portrait is True
+    assert photos["rotated.jpg"].is_portrait is True
+    assert photos["rotated.jpg"].orientation == 6
+
+    # The orientation sentinel sticks, so a rescan does not re-read anything.
+    result = Scanner(catalog).scan_library(lib)
+    assert result.skipped == 2
+
+
+def test_scan_generates_portrait_thumbnail(catalog: Catalog, tmp_path):
+    from PIL import Image
+
+    from core import paths, thumbnail
+
+    lib = catalog.add_library(tmp_path)
+    make_jpeg(tmp_path / "portrait.jpg", size=(600, 800))
+    Scanner(catalog).scan_library(lib)
+
+    photo = catalog.search(PhotoQuery())[0]
+    thumb = paths.thumbnail_cache_dir() / photo.thumb_name
+    with Image.open(thumb) as im:
+        assert im.size == (thumbnail.THUMB_HEIGHT, thumbnail.THUMB_WIDTH)
+
+
+def test_rescan_rebuilds_outdated_thumbnails(catalog: Catalog, tmp_path):
+    """A thumbnail cached under an older CACHE_VERSION is rebuilt once."""
+    lib = catalog.add_library(tmp_path)
+    make_jpeg(tmp_path / "a.jpg", size=(600, 800))
+    Scanner(catalog).scan_library(lib)
+    photo = catalog.search(PhotoQuery())[0]
+    expected = photo.thumb_name
+
+    # Simulate a cache entry left over from a previous CACHE_VERSION.
+    catalog.db.execute(
+        "UPDATE photos SET thumb_name = 'stale-version.jpg' WHERE id = ?",
+        (photo.id,),
+    )
+    catalog.commit()
+
+    result = Scanner(catalog).scan_library(lib)
+    assert result.updated == 1
+    refreshed = catalog.get_photo(photo.id)
+    assert refreshed.thumb_name == expected
+
+    # Second rescan: the thumbnail name matches again, nothing to do.
+    result = Scanner(catalog).scan_library(lib)
+    assert result.skipped == 1
+
+
+def test_scan_paths_updates_only_listed_files(catalog: Catalog, tmp_path):
+    """A targeted refresh touches exactly the listed files and nothing else."""
+    lib = catalog.add_library(tmp_path)
+    a = make_jpeg(tmp_path / "a.jpg", size=(800, 600))
+    b = make_jpeg(tmp_path / "b.jpg", size=(800, 600))
+    Scanner(catalog).scan_library(lib)
+
+    # Both files change on disk, but only "a" is in the displayed list.
+    make_jpeg(a, size=(200, 150), color=(1, 2, 3))
+    make_jpeg(b, size=(200, 150), color=(4, 5, 6))
+    result = Scanner(catalog).scan_paths(lib, [str(a)])
+    assert result.updated == 1
+
+    photos = {p.file_name: p for p in catalog.search(PhotoQuery())}
+    assert photos["a.jpg"].width == 200
+    assert photos["b.jpg"].width == 800  # left as it was
+
+
+def test_scan_paths_never_discovers_new_files(catalog: Catalog, tmp_path):
+    lib = catalog.add_library(tmp_path)
+    a = make_jpeg(tmp_path / "a.jpg")
+    Scanner(catalog).scan_library(lib)
+
+    make_jpeg(tmp_path / "new.jpg")  # appears on disk after the full scan
+    result = Scanner(catalog).scan_paths(lib, [str(a)])
+    assert result.found == 1
+    assert result.added == 0
+    assert catalog.count_photos(lib.id) == 1
+
+
+def test_scan_paths_flags_missing_only_in_subset(catalog: Catalog, tmp_path):
+    lib = catalog.add_library(tmp_path)
+    a = make_jpeg(tmp_path / "a.jpg")
+    b = make_jpeg(tmp_path / "b.jpg")
+    Scanner(catalog).scan_library(lib)
+
+    a.unlink()
+    b.unlink()
+    result = Scanner(catalog).scan_paths(lib, [str(a)])
+    assert result.missing == 1
+
+    photos = {p.file_name: p for p in catalog.search(PhotoQuery())}
+    assert photos["a.jpg"].is_missing is True
+    assert photos["b.jpg"].is_missing is False  # not part of the subset
+
+
+def test_scan_paths_regenerates_thumbnails(catalog: Catalog, tmp_path):
+    lib = catalog.add_library(tmp_path)
+    a = make_jpeg(tmp_path / "a.jpg", size=(600, 800))
+    Scanner(catalog).scan_library(lib)
+    photo = catalog.search(PhotoQuery())[0]
+
+    catalog.db.execute(
+        "UPDATE photos SET thumb_name = 'stale.jpg' WHERE id = ?", (photo.id,)
+    )
+    catalog.commit()
+    result = Scanner(catalog).scan_paths(lib, [str(a)], regenerate_thumbnails=True)
+    assert result.updated == 1
+    refreshed = catalog.get_photo(photo.id)
+    assert refreshed.thumb_name is not None
+    assert refreshed.thumb_name != "stale.jpg"
+
+
 def test_cancelled_scan_does_not_flag_missing(catalog: Catalog, tmp_path):
     lib = catalog.add_library(tmp_path)
     make_jpeg(tmp_path / "a.jpg")

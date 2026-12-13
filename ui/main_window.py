@@ -125,7 +125,7 @@ class MainWindow(QMainWindow):
         self._photos: list[Photo] = []
         self._photos_by_id: dict[int, Photo] = {}
 
-        self._scan_queue: list[tuple[int, bool]] = []
+        self._scan_queue: list[tuple[int, bool, Optional[list[str]]]] = []
         self._active_worker: Optional[ScanWorker] = None
         self._closing = False
         self._was_maximized = False
@@ -658,10 +658,20 @@ class MainWindow(QMainWindow):
         self._start_scan([library.id])
 
     def rescan_all(self) -> None:
+        if self._view_is_filtered():
+            # A narrowed view (tag, search, filters, ...): refresh only what
+            # the user is looking at instead of walking whole library trees.
+            self._rescan_displayed_photos()
+            return
+        if self._library_id is not None:
+            # A single library is selected: scan just that library.
+            self._start_scan([self._library_id])
+            return
         libraries = self.catalog.list_libraries()
         if not libraries:
             self._info("Библиотека", "Сначала добавьте папку с фотографиями.")
             return
+        # The unfiltered «Все фотографии» list: scan every library.
         self._start_scan([lib.id for lib in libraries])
 
     def rescan_library(self, library_id: int) -> None:
@@ -744,6 +754,23 @@ class MainWindow(QMainWindow):
                 "Дождитесь завершения сканирования или остановите его.",
             )
             return
+        if self._view_is_filtered():
+            count = len(self._photos)
+            if not count:
+                self._info("Миниатюры", "В текущем списке нет фотографий.")
+                return
+            confirm = QMessageBox.question(
+                self,
+                "Пересоздать миниатюры",
+                f"Пересоздать миниатюры для {count} фотографий "
+                "из текущего списка?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if confirm != QMessageBox.StandardButton.Yes:
+                return
+            self._rescan_displayed_photos(regenerate=True)
+            return
         confirm = QMessageBox.question(
             self,
             "Пересоздать миниатюры",
@@ -753,6 +780,11 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.No,
         )
         if confirm != QMessageBox.StandardButton.Yes:
+            return
+        if self._library_id is not None:
+            # Regenerate within the selected library only; wiping the global
+            # cache would leave every other library without thumbnails.
+            self._start_scan([self._library_id], regenerate=True)
             return
         removed = thumbnail.clear_cache()
         log.info("Cleared %s cached thumbnails", removed)
@@ -919,30 +951,76 @@ class MainWindow(QMainWindow):
     def _is_scanning(self) -> bool:
         return bool(self._active_worker and self._active_worker.isRunning())
 
+    def _view_is_filtered(self) -> bool:
+        """True when the gallery shows a narrowed subset of the catalogue.
+
+        A plain library/«Все фотографии» view is *not* filtered: a rescan
+        there must still walk the folders to discover new files.
+        """
+        return bool(
+            self._search_text
+            or self._tag_id is not None
+            or self._vehicle_id is not None
+            or self._section not in ("all", "")
+            or any(self.filters.values().values())
+        )
+
+    def _rescan_displayed_photos(self, regenerate: bool = False) -> None:
+        """Refresh only the photos currently shown in the gallery."""
+        if not self._photos:
+            self._info("Сканирование", "В текущем списке нет фотографий.")
+            return
+        by_library: dict[int, list[str]] = {}
+        for photo in self._photos:
+            by_library.setdefault(photo.library_id, []).append(photo.path)
+        self._enqueue_scans(
+            [
+                (library_id, regenerate, paths)
+                for library_id, paths in by_library.items()
+            ]
+        )
+
     def _start_scan(self, library_ids: list[int], regenerate: bool = False) -> None:
-        pending = [(lib_id, regenerate) for lib_id in library_ids]
+        self._enqueue_scans(
+            [(lib_id, regenerate, None) for lib_id in library_ids]
+        )
+
+    def _enqueue_scans(
+        self, tasks: list[tuple[int, bool, Optional[list[str]]]]
+    ) -> None:
+        """Queue scan tasks: ``(library_id, regenerate, paths)``.
+
+        ``paths=None`` walks the whole library; a list refreshes just those
+        files (the filtered view).
+        """
         if self._is_scanning():
             # Queue instead of silently dropping the request.
-            self._scan_queue.extend(pending)
+            self._scan_queue.extend(tasks)
             self._set_scan_ui(True)
             return
-        self._scan_queue = pending
+        self._scan_queue = list(tasks)
         self._run_next_scan()
 
     def _run_next_scan(self) -> None:
         while self._scan_queue:
-            library_id, regenerate = self._scan_queue.pop(0)
+            library_id, regenerate, paths = self._scan_queue.pop(0)
             library = self.catalog.get_library(library_id)
             if library is None:
                 continue
             self._set_scan_ui(True)
             self.progress.setRange(0, 0)  # indeterminate until the first tick
-            self.statusBar().showMessage(f"Сканирование: {library.name}")
+            if paths is None:
+                self.statusBar().showMessage(f"Сканирование: {library.name}")
+            else:
+                self.statusBar().showMessage(
+                    f"Обновление списка: {library.name} ({len(paths)})"
+                )
 
             worker = ScanWorker(
                 str(self.catalog.db.path),
                 library,
                 regenerate_thumbnails=regenerate,
+                paths=paths,
             )
             worker.progress.connect(self._on_scan_progress)
             worker.finished_scan.connect(self._on_scan_finished)
@@ -991,13 +1069,20 @@ class MainWindow(QMainWindow):
             return
         self._run_next_scan()
 
+    def _rescan_tooltip(self) -> str:
+        if self._view_is_filtered():
+            return "Обновить показанные фотографии (F5)"
+        if self._library_id is not None:
+            return "Пересканировать выбранную библиотеку (F5)"
+        return "Пересканировать библиотеки (F5)"
+
     def _finish_scan_ui(self) -> None:
         if self._closing:
             return
         self.progress.setVisible(False)
         self.progress.setRange(0, 100)
-        self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
-        self.rescan_btn.setAccessibleName("Обновить библиотеки")
+        self.rescan_btn.setToolTip(self._rescan_tooltip())
+        self.rescan_btn.setAccessibleName("Обновить")
         self.rescan_btn.setIcon(
             icons.refresh_icon(theme_manager().palette.text_secondary)
         )
@@ -1011,8 +1096,8 @@ class MainWindow(QMainWindow):
             self.rescan_btn.setAccessibleName("Остановить сканирование")
             self.rescan_btn.setIcon(icons.stop_icon(pal.danger))
         else:
-            self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
-            self.rescan_btn.setAccessibleName("Обновить библиотеки")
+            self.rescan_btn.setToolTip(self._rescan_tooltip())
+            self.rescan_btn.setAccessibleName("Обновить")
             self.rescan_btn.setIcon(icons.refresh_icon(pal.text_secondary))
 
     def _on_rescan_clicked(self) -> None:
@@ -1140,6 +1225,8 @@ class MainWindow(QMainWindow):
         self._update_empty_state()
         self._update_count(len(photos))
         self._set_center_page("map" if self._section == "map" else "gallery")
+        if not self._is_scanning():
+            self.rescan_btn.setToolTip(self._rescan_tooltip())
 
     def _set_center_page(self, page: str) -> None:
         """Switch the central area between the thumbnail grid and the map."""

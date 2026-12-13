@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from core.catalog import Catalog, PhotoQuery
-from core.database import Database, _SCHEMA
+from core.database import SCHEMA_VERSION, Database, _SCHEMA
 from tests.conftest import make_jpeg
 
 
@@ -34,7 +34,7 @@ def test_fresh_database_has_vehicle_tables(catalog: Catalog):
     } <= tables
     columns = {row[1] for row in catalog.db.query("PRAGMA table_info(vehicles)")}
     assert columns.isdisjoint({"vin", "year_built", "year_withdrawn", "status"})
-    assert catalog.db.query_one("PRAGMA user_version")[0] == 5
+    assert catalog.db.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
 
 
 def test_v3_database_gains_vehicle_tables(tmp_path):
@@ -64,7 +64,7 @@ def test_v3_database_gains_vehicle_tables(tmp_path):
     db.close()
 
     assert {"vehicles", "vehicle_photos", "vehicle_numbers"} <= tables
-    assert version == 5
+    assert version == SCHEMA_VERSION
     assert photo_count == 1
 
 
@@ -106,7 +106,7 @@ def test_v4_migration_drops_legacy_fields_and_preserves_cards(
         "SELECT role FROM vehicle_photos WHERE photo_id = ? AND vehicle_id = ?",
         (photo_id, vehicle.id),
     )["role"] == "tram"
-    assert migrated.query_one("PRAGMA user_version")[0] == 5
+    assert migrated.query_one("PRAGMA user_version")[0] == SCHEMA_VERSION
     migrated.close()
 
 

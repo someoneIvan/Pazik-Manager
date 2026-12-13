@@ -63,6 +63,89 @@ def test_main_window_smoke(qapp, populated):
     window.close()
 
 
+def test_gallery_portrait_thumb_matches_landscape_height(qapp):
+    from dataclasses import replace
+
+    from ui.gallery import Gallery, _cell_size
+
+    gallery = Gallery()
+    gallery.set_icon_size(200)
+    landscape = _cell_size(200)
+    portrait = _cell_size(200, portrait=True)
+    assert portrait.height() == landscape.height()
+    assert abs(portrait.width() / portrait.height() - 3 / 4) <= 1 / 150
+
+    gallery.set_photos([_dummy_photo(),
+                        replace(_dummy_photo(), id=2, width=600, height=800)])
+    gallery.show()
+    qapp.processEvents()
+    first = gallery.item(1).sizeHint()
+    second = gallery.item(2).sizeHint()
+    assert first.height() == second.height()
+    assert gallery.item(1).icon().actualSize(landscape).height() == \
+        gallery.item(2).icon().actualSize(landscape).height()
+    gallery.close()
+
+
+def _dummy_photo():
+    from core.models import Photo
+
+    return Photo(id=1, library_id=1, path="p.jpg", file_name="p.jpg",
+                 width=800, height=600)
+
+
+def test_rescan_scopes_to_displayed_photos(qapp, populated, monkeypatch):
+    """With a narrowed view, F5 refreshes only the displayed photos."""
+    from ui.main_window import MainWindow
+
+    window = MainWindow(populated)
+    window._refresh_gallery()
+
+    started = []
+    monkeypatch.setattr(
+        window,
+        "_run_next_scan",
+        lambda: started.append(list(window._scan_queue)),
+    )
+
+    # Unfiltered view: a full scan of every library (discovers new files).
+    window.rescan_all()
+    libraries = populated.list_libraries()
+    assert started[-1] == [(lib.id, False, None) for lib in libraries]
+    assert "библиотеки" in window.rescan_btn.toolTip().lower()
+
+    # A single library selected: scan just that library (even with others
+    # present in the catalogue).
+    populated.add_library(populated.get_library(libraries[0].id).path + "_other")
+    window._on_library_selected(libraries[0].id)
+    window._refresh_gallery()
+    window.rescan_all()
+    assert started[-1] == [(libraries[0].id, False, None)]
+    assert "выбранную библиотеку" in window.rescan_btn.toolTip().lower()
+
+    # Library + search filter narrows the view further: only the listed files.
+    photo = window._photos[0]
+    window._on_search_changed(photo.file_name)
+    window._refresh_gallery()
+    window.rescan_all()
+    assert started[-1] == [(photo.library_id, False, [photo.path])]
+    assert "показанные" in window.rescan_btn.toolTip().lower()
+    window._on_search_changed("")
+    window._refresh_gallery()
+
+    # Tag selection: only the listed photos are refreshed.
+    category = populated.list_categories()[0]
+    tag = populated.create_tag("город Ейск", category.id)
+    populated.add_tag_to_photo(photo.id, tag.id)
+    window._on_tag_selected(tag.id)
+    window._refresh_gallery()  # skip the debounce timer
+    window.rescan_all()
+    assert started[-1] == [(photo.library_id, False, [photo.path])]
+    assert "показанные" in window.rescan_btn.toolTip().lower()
+
+    window.close()
+
+
 def test_main_window_fullscreen_restores_maximized(qapp, populated):
     from ui.main_window import MainWindow
 

@@ -141,6 +141,8 @@ _TAG_MAP: dict[str, tuple[str, ...]] = {
     "longitude_ref": ("GPSLongitudeRef",),
     "width": ("ImageWidth", "ExifImageWidth"),
     "height": ("ImageHeight", "ExifImageHeight"),
+    # Human-readable form ("Rotate 90 CW"); core.metadata maps it to 1-8.
+    "orientation": ("Orientation",),
 }
 
 

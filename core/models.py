@@ -85,6 +85,11 @@ def is_supported(filename: str) -> bool:
     return ext in SUPPORTED_EXTENSIONS
 
 
+#: EXIF orientation codes that display the stored pixels rotated by 90/270°,
+#: i.e. the shown width and height are swapped relative to the stored ones.
+TRANSPOSED_ORIENTATIONS = (5, 6, 7, 8)
+
+
 # ---------------------------------------------------------------------------
 # Records
 # ---------------------------------------------------------------------------
@@ -132,6 +137,8 @@ class Photo:
     mtime: Optional[float] = None
     width: Optional[int] = None
     height: Optional[int] = None
+    #: EXIF orientation code (1-8); 0/None = not read or no tag in the file.
+    orientation: Optional[int] = None
     date_taken: Optional[str] = None
     camera_make: Optional[str] = None
     camera_model: Optional[str] = None
@@ -157,6 +164,19 @@ class Photo:
         if self.width and self.height:
             return f"{self.width}×{self.height}"
         return ""
+
+    @property
+    def is_portrait(self) -> bool:
+        """True when the photo displays taller than wide.
+
+        EXIF orientations 5-8 rotate the stored pixels by 90/270°, so the
+        displayed sides are swapped relative to the stored ``width``/``height``.
+        """
+        if not self.width or not self.height:
+            return False
+        if self.orientation in TRANSPOSED_ORIENTATIONS:
+            return self.width > self.height
+        return self.height > self.width
 
 
 # ---------------------------------------------------------------------------

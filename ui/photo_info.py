@@ -671,7 +671,8 @@ class PhotoInfo(QWidget):
 
     def _fill_preview(self, photo: Photo) -> None:
         # Prefer the *full* (uncropped) image so the whole photo is visible;
-        # the cached thumbnail is centre-cropped to 4:3 and would cut off edges.
+        # the cached thumbnail is centre-cropped to 4:3 (3:4 for portrait
+        # shots) and would cut off edges.
         self._source_pixmap = self._load_full_source(photo)
         if self._source_pixmap is None:
             self._source_pixmap = self._load_thumbnail_pixmap(photo)
@@ -718,7 +719,7 @@ class PhotoInfo(QWidget):
         return QPixmap.fromImage(self._cap_image(image))
 
     def _load_thumbnail_pixmap(self, photo: Photo) -> Optional[QPixmap]:
-        """Fallback to the cached (4:3) thumbnail when the full image is absent."""
+        """Fallback to the cached thumbnail when the full image is absent."""
         if photo.thumb_name:
             thumb_path = paths.thumbnail_cache_dir() / photo.thumb_name
             if thumb_path.is_file():

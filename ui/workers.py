@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Optional
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -19,6 +20,9 @@ class ScanWorker(QThread):
     The worker opens its own :class:`Catalog` (and therefore its own SQLite
     connection), so it never shares a connection with the UI thread.  Calling
     :meth:`request_cancel` makes the scanner stop at the next file boundary.
+
+    When *paths* is given, only those files are refreshed (the filtered view
+    shown in the gallery) instead of walking the whole library tree.
     """
 
     progress = pyqtSignal(int, int, str)   # done, total, current path
@@ -31,6 +35,7 @@ class ScanWorker(QThread):
         library: Library,
         make_thumbnails: bool = True,
         regenerate_thumbnails: bool = False,
+        paths: Optional[list[str]] = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -38,6 +43,7 @@ class ScanWorker(QThread):
         self._library = library
         self._make_thumbnails = make_thumbnails
         self._regenerate_thumbnails = regenerate_thumbnails
+        self._paths = paths
         self._cancel_requested = False
 
     def request_cancel(self) -> None:
@@ -54,11 +60,19 @@ class ScanWorker(QThread):
                 progress=lambda d, t, p: self.progress.emit(d, t, p),
                 cancel_check=self._is_cancelled,
             )
-            result = scanner.scan_library(
-                self._library,
-                make_thumbnails=self._make_thumbnails,
-                regenerate_thumbnails=self._regenerate_thumbnails,
-            )
+            if self._paths is not None:
+                result = scanner.scan_paths(
+                    self._library,
+                    self._paths,
+                    make_thumbnails=self._make_thumbnails,
+                    regenerate_thumbnails=self._regenerate_thumbnails,
+                )
+            else:
+                result = scanner.scan_library(
+                    self._library,
+                    make_thumbnails=self._make_thumbnails,
+                    regenerate_thumbnails=self._regenerate_thumbnails,
+                )
             self.finished_scan.emit(result)
         except Exception as exc:  # pragma: no cover - defensive
             log.exception("Scan failed")

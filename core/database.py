@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .models import VEHICLE_TYPES
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -313,6 +313,19 @@ class Database:
             for name in ("vin", "year_built", "year_withdrawn", "status"):
                 if name in columns:
                     self.conn.execute(f"ALTER TABLE vehicles DROP COLUMN {name}")
+
+        # v6: EXIF orientation, so portrait photos can get portrait thumbnails.
+        # NULL means "not read yet" — the scanner re-reads the metadata once
+        # and stores the tag value, or 0 when the file has no Orientation tag.
+        if from_version <= 5 < to_version:
+            columns = {
+                row[1]
+                for row in self.conn.execute("PRAGMA table_info(photos)").fetchall()
+            }
+            if "orientation" not in columns:
+                self.conn.execute(
+                    "ALTER TABLE photos ADD COLUMN orientation INTEGER"
+                )
 
     def _seed_builtin_categories(self) -> None:
         with self._lock:

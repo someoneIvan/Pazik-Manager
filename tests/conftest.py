@@ -39,16 +39,20 @@ def catalog(tmp_path):
 
 
 def make_jpeg(path: Path, size=(800, 600), color=(120, 160, 200),
-              exif_datetime: str | None = None) -> Path:
-    """Create a small JPEG, optionally with a DateTimeOriginal EXIF tag."""
+              exif_datetime: str | None = None,
+              orientation: int | None = None) -> Path:
+    """Create a small JPEG, optionally with EXIF date/orientation tags."""
     from PIL import Image
 
     img = Image.new("RGB", size, color)
     save_kwargs = {}
-    if exif_datetime:
+    if exif_datetime or orientation:
         exif = Image.Exif()
-        # 36867 == DateTimeOriginal
-        exif[36867] = exif_datetime
+        # 36867 == DateTimeOriginal, 274 == Orientation
+        if exif_datetime:
+            exif[36867] = exif_datetime
+        if orientation:
+            exif[274] = orientation
         save_kwargs["exif"] = exif
     path.parent.mkdir(parents=True, exist_ok=True)
     img.save(path, "JPEG", **save_kwargs)

@@ -42,6 +42,7 @@ _ICON_CACHE_LIMIT = 3000
 
 _GROUP_COUNT_ROLE = Qt.ItemDataRole.UserRole + 1
 _MISSING_ROLE = Qt.ItemDataRole.UserRole + 2
+_PORTRAIT_ROLE = Qt.ItemDataRole.UserRole + 3
 
 #: Russian month names (nominative → genitive) for date-group headers.
 _MONTHS = (
@@ -50,9 +51,16 @@ _MONTHS = (
 )
 
 
-def _cell_size(edge: int) -> QSize:
-    """Return the 4:3 icon size for a given cell width."""
-    return QSize(int(edge), round(edge / THUMB_ASPECT))
+def _cell_size(edge: int, portrait: bool = False) -> QSize:
+    """Return the 4:3 icon size for a cell, or its 3:4 portrait variant.
+
+    Both orientations share the same height; a portrait icon is narrower so
+    its width follows the vertical 3:4 ratio without stretching.
+    """
+    height = round(edge / THUMB_ASPECT)
+    if portrait:
+        return QSize(round(height / THUMB_ASPECT), height)
+    return QSize(int(edge), height)
 
 
 def _parse_iso_date(value: Optional[str]) -> Optional[_dt.date]:
@@ -99,11 +107,15 @@ ACTION_COPY_PATH = "copy_path"
 ACTION_ASSIGN_VEHICLES = "assign_vehicles"
 
 
-def _placeholder_icon(palette: Optional[ThemePalette] = None) -> QIcon:
-    """A neutral 4:3 placeholder shown when a thumbnail is unavailable."""
+def _placeholder_icon(
+    palette: Optional[ThemePalette] = None, portrait: bool = False
+) -> QIcon:
+    """A neutral 4:3 placeholder (3:4 for portrait shots) for missing thumbs."""
     pal = palette or theme_manager().palette
     width = 320
     height = round(width / THUMB_ASPECT)
+    if portrait:
+        width, height = height, width
     pix = QPixmap(width, height)
     pix.fill(QColor(pal.placeholder_bg))
     painter = QPainter(pix)
@@ -200,14 +212,17 @@ class _GalleryItemDelegate(QStyledItemDelegate):
 
         ir, ig, ib = pal.ink_rgb
 
-        # Thumbnail box (exact 4:3 aspect)
-        icon_sz = self._gallery.iconSize()
+        # Thumbnail box (exact 4:3 aspect; vertical 3:4 for portrait shots,
+        # sharing the same height).  Both sides keep the exact icon ratio.
+        icon_sz = _cell_size(
+            self._gallery.icon_size(), bool(index.data(_PORTRAIT_ROLE))
+        )
         pad_x = (cell.width() - icon_sz.width()) / 2.0
         thumb_rect = QRectF(
             cell.left() + max(5.0, pad_x),
             cell.top() + 6.0,
             min(float(icon_sz.width()), cell.width() - 10.0),
-            min(float(icon_sz.height()), cell.height() - _TEXT_HEIGHT - 12.0),
+            float(icon_sz.height()),
         )
 
         thumb_path = QPainterPath()
@@ -225,7 +240,15 @@ class _GalleryItemDelegate(QStyledItemDelegate):
             painter.save()
             painter.setClipPath(thumb_path)
             if not pm.isNull():
-                painter.drawPixmap(thumb_rect, pm, QRectF(pm.rect()))
+                # Draw at the pixmap's own logical size: QIcon.pixmap() keeps
+                # the source proportions, so nothing is ever stretched.
+                target = QRectF(
+                    thumb_rect.left(),
+                    thumb_rect.top(),
+                    pm.width() / dpr,
+                    pm.height() / dpr,
+                )
+                painter.drawPixmap(target, pm, QRectF(pm.rect()))
             else:
                 painter.fillRect(thumb_rect, QColor(pal.placeholder_bg))
             painter.restore()
@@ -310,10 +333,12 @@ class Gallery(QListWidget):
         self.setItemDelegate(_GalleryItemDelegate(self))
 
         self._placeholder = _placeholder_icon()
+        self._placeholder_portrait = _placeholder_icon(portrait=True)
         self._palette = theme_manager().palette
         self._photo_ids: list[int] = []
         self._icon_cache: dict[str, QIcon] = {}
         self._photo_size_hint = QSize(0, 0)
+        self._photo_size_hint_portrait = QSize(0, 0)
 
         self.set_icon_size(DEFAULT_ICON_SIZE)
 
@@ -328,27 +353,43 @@ class Gallery(QListWidget):
         if palette is self._palette:
             return
         self._palette = palette
-        old_placeholder = self._placeholder
+        old_keys = {
+            self._placeholder.cacheKey(),
+            self._placeholder_portrait.cacheKey(),
+        }
         self._placeholder = _placeholder_icon(palette)
+        self._placeholder_portrait = _placeholder_icon(palette, portrait=True)
         for i in range(self.count()):
             item = self.item(i)
-            if item.data(Qt.ItemDataRole.UserRole) is not None:
-                if item.icon().cacheKey() == old_placeholder.cacheKey():
-                    item.setIcon(self._placeholder)
+            if item.data(Qt.ItemDataRole.UserRole) is None:
+                continue
+            if item.icon().cacheKey() in old_keys:
+                item.setIcon(
+                    self._placeholder_portrait
+                    if item.data(_PORTRAIT_ROLE)
+                    else self._placeholder
+                )
         self.viewport().update()
 
     # -- appearance --------------------------------------------------------
     def set_icon_size(self, edge: int) -> None:
         """Resize gallery cells (called from the zoom slider).
 
-        *edge* is the cell width; the icon itself is a 4:3 rectangle.
+        *edge* is the cell width: landscape thumbnails are *edge* wide, and
+        portrait thumbnails have the same height (3:4, so narrower).
         """
         edge = max(MIN_ICON_SIZE, min(MAX_ICON_SIZE, int(edge)))
         self._icon_size = edge
         self.setIconSize(_cell_size(edge))
         cell_h = round(edge / THUMB_ASPECT)
         self._photo_size_hint = QSize(edge + 20, cell_h + _TEXT_HEIGHT + 18)
+        self._photo_size_hint_portrait = QSize(edge + 20, cell_h + _TEXT_HEIGHT + 18)
         self._relayout_items()
+
+    def _size_hint_for(self, item: QListWidgetItem) -> QSize:
+        if item.data(_PORTRAIT_ROLE):
+            return self._photo_size_hint_portrait
+        return self._photo_size_hint
 
     def icon_size(self) -> int:
         return getattr(self, "_icon_size", DEFAULT_ICON_SIZE)
@@ -361,13 +402,14 @@ class Gallery(QListWidget):
         """
         width = self.viewport().width() or self.width()
         header_width = max(width - 4, 1)
-        photo_hint = self._photo_size_hint if self._photo_size_hint.width() else None
+        if not self._photo_size_hint.width():
+            return
         for i in range(self.count()):
             item = self.item(i)
             if item.data(Qt.ItemDataRole.UserRole) is None:
                 item.setSizeHint(QSize(header_width, _HEADER_HEIGHT))
-            elif photo_hint is not None:
-                item.setSizeHint(photo_hint)
+            else:
+                item.setSizeHint(self._size_hint_for(item))
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().resizeEvent(event)
@@ -401,9 +443,10 @@ class Gallery(QListWidget):
                     item = QListWidgetItem(self._icon_for(photo), photo.file_name)
                     item.setData(Qt.ItemDataRole.UserRole, photo.id)
                     item.setData(_MISSING_ROLE, bool(photo.is_missing))
+                    item.setData(_PORTRAIT_ROLE, photo.is_portrait)
                     item.setToolTip(self._tooltip(photo))
                     if photo_hint.width():
-                        item.setSizeHint(photo_hint)
+                        item.setSizeHint(self._size_hint_for(item))
                     self.addItem(item)
                     self._photo_ids.append(photo.id)
         finally:
@@ -425,8 +468,11 @@ class Gallery(QListWidget):
         return len(self._photo_ids)
 
     def _icon_for(self, photo: Photo) -> QIcon:
+        placeholder = (
+            self._placeholder_portrait if photo.is_portrait else self._placeholder
+        )
         if not photo.thumb_name:
-            return self._placeholder
+            return placeholder
 
         cached = self._icon_cache.get(photo.thumb_name)
         if cached is not None:
@@ -434,11 +480,11 @@ class Gallery(QListWidget):
 
         thumb_path = paths.thumbnail_cache_dir() / photo.thumb_name
         if not thumb_path.is_file():
-            return self._placeholder
+            return placeholder
 
         icon = QIcon(str(thumb_path))
         if icon.isNull():
-            return self._placeholder
+            return placeholder
 
         if len(self._icon_cache) >= _ICON_CACHE_LIMIT:
             # Drop the oldest half; thumbnails can always be re-read from disk.

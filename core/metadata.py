@@ -32,6 +32,8 @@ class PhotoMetadata:
     shutter: Optional[str] = None
     focal_length: Optional[str] = None
     instance_id: Optional[str] = None
+    #: EXIF orientation code (1-8); ``None`` when the file carries no tag.
+    orientation: Optional[int] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
 
@@ -90,6 +92,7 @@ def _apply_exiftool(meta: PhotoMetadata, data: dict) -> None:
     meta.instance_id = _clean(
         _first(data, "instance_id", "ImageUniqueID", "InstanceID")
     )
+    meta.orientation = _parse_orientation(_first(data, "orientation", "Orientation"))
     latitude = parse_gps_value(
         _first(data, "latitude", "GPSLatitude"),
         _first(data, "latitude_ref", "GPSLatitudeRef"),
@@ -160,6 +163,8 @@ def _apply_pillow(meta: PhotoMetadata, path: Path) -> None:
                 meta.focal_length = _format_focal(tags.get("FocalLength"))
             if meta.lens is None:
                 meta.lens = _clean(tags.get("LensModel"))
+            if meta.orientation is None:
+                meta.orientation = _parse_orientation(tags.get("Orientation"))
             if meta.latitude is None or meta.longitude is None:
                 latitude = parse_gps_value(
                     tags.get("GPSLatitude"), tags.get("GPSLatitudeRef")
@@ -178,6 +183,43 @@ def _apply_pillow(meta: PhotoMetadata, path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+#: ExifTool prints orientation values as text (no ``-n`` flag is used, so the
+#: other tags stay human readable); map the wording back to the EXIF code.
+_EXIFTOOL_ORIENTATIONS = {
+    "horizontal (normal)": 1,
+    "mirror horizontal": 2,
+    "rotate 180": 3,
+    "mirror vertical": 4,
+    "mirror horizontal and rotate 270 cw": 5,
+    "rotate 90 cw": 6,
+    "mirror horizontal and rotate 90 cw": 7,
+    "rotate 270 cw": 8,
+}
+
+
+def _parse_orientation(value) -> Optional[int]:
+    """Normalise an EXIF orientation to its numeric code (1-8), or ``None``.
+
+    Accepts Pillow's integer tag, numeric strings and ExifTool's text form.
+    """
+    if value is None:
+        return None
+    code: Optional[int] = None
+    if isinstance(value, str):
+        text = value.strip().lower()
+        code = _EXIFTOOL_ORIENTATIONS.get(text)
+        if code is None and text.isdigit():
+            code = int(text)
+    else:
+        try:
+            code = int(value)
+        except (TypeError, ValueError):
+            code = None
+    if code is None or not 1 <= code <= 8:
+        return None
+    return code
 
 
 def _clean(value) -> Optional[str]:

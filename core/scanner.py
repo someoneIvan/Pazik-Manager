@@ -143,6 +143,68 @@ class Scanner:
         self._report(total, total, "")
         return result
 
+    # -- partial scan (the photos currently shown in the UI) ----------------
+    def scan_paths(
+        self,
+        library: Library,
+        paths: list[str],
+        make_thumbnails: bool = True,
+        regenerate_thumbnails: bool = False,
+    ) -> ScanResult:
+        """Re-read an explicit set of files instead of the whole library.
+
+        Used when the gallery is filtered (tag, search, ...) and the user asks
+        to refresh what they see: only these files get their metadata and
+        thumbnails updated.  Unlike :meth:`scan_library` this never walks the
+        directory tree — it neither discovers new files nor flags photos
+        outside *paths* as missing.
+        """
+        result = ScanResult(library_id=library.id)
+        start = time.perf_counter()
+        total = len(paths)
+        self._report(0, total, "")
+        present_paths = {str(p) for p in paths}
+
+        for index, raw in enumerate(paths, start=1):
+            if self._cancelled():
+                result.cancelled = True
+                break
+
+            path = Path(raw)
+            self._report(index, total, str(path))
+            try:
+                if not path.is_file():
+                    # The file vanished since the listing; flag just this row
+                    # (never the rest of the library).
+                    self.catalog.db.execute(
+                        "UPDATE photos SET is_missing = 1 "
+                        "WHERE library_id = ? AND path = ?",
+                        (library.id, str(path)),
+                    )
+                    result.missing += 1
+                    continue
+                result.found += 1
+                self._process_file(
+                    library,
+                    path,
+                    result,
+                    make_thumbnails=make_thumbnails,
+                    regenerate_thumbnails=regenerate_thumbnails,
+                    present_paths=present_paths,
+                )
+            except Exception as exc:  # pragma: no cover - defensive
+                result.errors += 1
+                result.error_messages.append(f"{path}: {exc}")
+                log.exception("Failed to process %s", path)
+
+            if index % COMMIT_EVERY == 0:
+                self.catalog.commit()
+
+        self.catalog.commit()
+        result.duration = time.perf_counter() - start
+        self._report(total, total, "")
+        return result
+
     # -- discovery ---------------------------------------------------------
     def _discover(self, root: Path) -> tuple[list[Path], list[str]]:
         found: list[Path] = []
@@ -183,7 +245,7 @@ class Scanner:
 
         row = self.catalog.db.query_one(
             "SELECT id, size_bytes, mtime, thumb_name, width, date_taken, "
-            "content_hash, is_missing, geo_source FROM photos "
+            "content_hash, is_missing, geo_source, orientation FROM photos "
             "WHERE library_id = ? AND path = ?",
             (library.id, str(path)),
         )
@@ -195,12 +257,29 @@ class Scanner:
             # raster files via Pillow, RAW only when ExifTool is installed.
             ext = path.suffix.lower().lstrip(".")
             can_read_metadata = ext in RASTER_EXTENSIONS or exiftool.is_available()
-            # "pending" marks photos indexed before geotags existed (schema v3).
+            # "pending" marks photos indexed before geotags existed (schema v3);
+            # a NULL orientation marks rows from before orientation existed (v6).
             needs_metadata = can_read_metadata and (
-                row["width"] is None or row["geo_source"] == "pending"
+                row["width"] is None
+                or row["geo_source"] == "pending"
+                or row["orientation"] is None
+            )
+            # A stored thumbnail name that no longer matches the current cache
+            # naming (e.g. after CACHE_VERSION was bumped) is rebuilt once,
+            # even though the file itself is unchanged.
+            thumb_outdated = (
+                make_thumbnails
+                and row["thumb_name"] is not None
+                and row["thumb_name"]
+                != f"{thumbnail.cache_name(path, size, mtime)}.jpg"
             )
 
-            if not changed and not needs_metadata and not regenerate_thumbnails:
+            if (
+                not changed
+                and not needs_metadata
+                and not regenerate_thumbnails
+                and not thumb_outdated
+            ):
                 # Unchanged file: do not touch metadata or the thumbnail.
                 if row["is_missing"]:
                     self.catalog.mark_present(photo_id)
@@ -215,6 +294,7 @@ class Scanner:
                 library, path, size, result, present_paths
             )
             changed = True
+            thumb_outdated = False
 
         fields: dict = {"size_bytes": size, "mtime": mtime}
         meta = self._read_metadata(path)
@@ -232,6 +312,12 @@ class Scanner:
             fields["longitude"] = longitude if located else None
             fields["geo_source"] = "exif" if located else "none"
 
+        # Orientation needs an explicit sentinel: NULL means "never read" and
+        # triggers the one-time re-read above, so a successful read that found
+        # no Orientation tag must write 0 — otherwise it would re-read forever.
+        if has_metadata and "orientation" not in fields:
+            fields["orientation"] = 0
+
         if photo_id is None:
             # New photo: fingerprint it and render the first thumbnail.
             fields["content_hash"] = identification.partial_hash(path)
@@ -248,7 +334,10 @@ class Scanner:
             fields["content_hash"] = identification.partial_hash(path)
 
         if make_thumbnails and (
-            regenerate_thumbnails or changed or not (row and row["thumb_name"])
+            regenerate_thumbnails
+            or changed
+            or thumb_outdated
+            or not (row and row["thumb_name"])
         ):
             thumb = thumbnail.get_thumbnail(
                 path, size, mtime, force=regenerate_thumbnails or changed

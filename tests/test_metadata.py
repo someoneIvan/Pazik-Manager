@@ -46,11 +46,11 @@ def test_thumbnail_crops_instead_of_squashing(tmp_path):
     """A non-4:3 image must be cropped, not distorted or letterboxed."""
     from PIL import Image
 
-    # A tall image: 4:3 cropping keeps the full width and trims top/bottom.
+    # A tall image gets the vertical 3:4 canvas and keeps the full width.
     tall = make_jpeg(tmp_path / "tall.jpg", size=(400, 1200), color=(200, 40, 40))
     out = thumbnail.get_thumbnail(tall)
     with Image.open(out) as im:
-        assert im.size == (thumbnail.THUMB_WIDTH, thumbnail.THUMB_HEIGHT)
+        assert im.size == (thumbnail.THUMB_HEIGHT, thumbnail.THUMB_WIDTH)
         # JPEG is lossy, so allow a small tolerance per channel.
         assert _close(im.getpixel((im.width // 2, im.height // 2)), (200, 40, 40))
 
@@ -60,6 +60,51 @@ def test_thumbnail_crops_instead_of_squashing(tmp_path):
     with Image.open(out) as im:
         assert im.size == (thumbnail.THUMB_WIDTH, thumbnail.THUMB_HEIGHT)
         assert _close(im.getpixel((im.width // 2, im.height // 2)), (40, 90, 200))
+
+
+def test_thumbnail_portrait_canvas(tmp_path):
+    """Portrait photos get a vertical 3:4 thumbnail instead of a 4:3 crop."""
+    from PIL import Image
+
+    portrait = make_jpeg(tmp_path / "portrait.jpg", size=(600, 800))
+    out = thumbnail.get_thumbnail(portrait)
+    with Image.open(out) as im:
+        assert im.size == (thumbnail.THUMB_HEIGHT, thumbnail.THUMB_WIDTH)
+        assert im.width / im.height == 3 / 4
+
+
+def test_thumbnail_honours_exif_rotation(tmp_path):
+    """A landscape file tagged 'Rotate 90 CW' displays (and thumbs) as portrait."""
+    from PIL import Image
+
+    rotated = make_jpeg(tmp_path / "rotated.jpg", size=(800, 600), orientation=6)
+    out = thumbnail.get_thumbnail(rotated)
+    with Image.open(out) as im:
+        assert im.size == (thumbnail.THUMB_HEIGHT, thumbnail.THUMB_WIDTH)
+
+
+def test_metadata_reads_orientation(tmp_path):
+    img = make_jpeg(tmp_path / "a.jpg", size=(800, 600), orientation=6)
+    meta = metadata.extract(img)
+    assert meta.orientation == 6
+
+    plain = make_jpeg(tmp_path / "b.jpg", size=(800, 600))
+    assert metadata.extract(plain).orientation in (None, 1)
+
+
+def test_photo_is_portrait_accounts_for_orientation():
+    from core.models import Photo
+
+    def photo(w, h, orientation=None):
+        return Photo(id=1, library_id=1, path="p", file_name="f",
+                     width=w, height=h, orientation=orientation)
+
+    assert photo(600, 800).is_portrait is True
+    assert photo(800, 600).is_portrait is False
+    assert photo(800, 600, orientation=6).is_portrait is True   # rotated 90°
+    assert photo(600, 800, orientation=6).is_portrait is False  # rotated, lands wide
+    assert photo(800, 600, orientation=3).is_portrait is False  # 180° keeps sides
+    assert photo(None, None).is_portrait is False
 
 
 def _close(pixel, expected, tolerance=6) -> bool:

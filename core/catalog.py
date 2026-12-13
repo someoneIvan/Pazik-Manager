@@ -1176,6 +1176,7 @@ def _row_to_photo(r: sqlite3.Row) -> Photo:
         mtime=r["mtime"],
         width=r["width"],
         height=r["height"],
+        orientation=r["orientation"] if "orientation" in r.keys() else None,
         date_taken=r["date_taken"],
         camera_make=r["camera_make"],
         camera_model=r["camera_model"],
