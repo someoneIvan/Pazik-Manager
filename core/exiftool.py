@@ -14,12 +14,16 @@ Nothing here writes to the original files; only read-only operations are used.
 
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import os
+import queue
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -111,6 +115,7 @@ def is_available() -> bool:
 def reset_cache() -> None:
     """Forget the resolved executable path (e.g. after installing ExifTool)."""
     global _cached_path, _cached_resolved
+    shutdown()
     _cached_path = None
     _cached_resolved = False
 
@@ -120,6 +125,154 @@ def no_window_kwargs() -> dict:
     if sys.platform == "win32":
         return {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
     return {}
+
+
+class _PersistentExifTool:
+    def __init__(self, exe: str):
+        self.exe = exe
+        self._lock = threading.Lock()
+        self._process = None
+        self._responses = None
+        self._sequence = 0
+
+    def execute(self, args: list[str], timeout: float) -> bytes:
+        with self._lock:
+            process = self._ensure_process()
+            self._sequence += 1
+            sequence = self._sequence
+            marker = f"{{ready{sequence}}}".encode("ascii")
+            lines = [*args, f"-execute{sequence}"]
+            try:
+                request = "".join(f"{arg}\n" for arg in lines).encode("utf-8")
+                process.stdin.write(request)
+                process.stdin.flush()
+                return self._read_response(marker, timeout)
+            except Exception:
+                self._close_locked()
+                raise
+
+    def _ensure_process(self):
+        if self._process is not None and self._process.poll() is None:
+            return self._process
+        self._close_locked()
+        self._responses = queue.Queue()
+        self._process = subprocess.Popen(
+            [self.exe, "-stay_open", "True", "-@", "-"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            **no_window_kwargs(),
+        )
+        thread = threading.Thread(
+            target=self._read_stdout,
+            args=(self._process, self._responses),
+            daemon=True,
+            name="exiftool-stdout",
+        )
+        thread.start()
+        return self._process
+
+    @staticmethod
+    def _read_stdout(process, responses) -> None:
+        try:
+            while True:
+                chunk = process.stdout.read1(65536)
+                if not chunk:
+                    break
+                responses.put(chunk)
+        finally:
+            responses.put(None)
+
+    def _read_response(self, marker: bytes, timeout: float) -> bytes:
+        deadline = time.monotonic() + timeout
+        data = bytearray()
+        while True:
+            marker_at = self._marker_position(data, marker)
+            if marker_at >= 0:
+                payload = data[:marker_at]
+                if payload.endswith(b"\r\n"):
+                    payload = payload[:-2]
+                elif payload.endswith(b"\n"):
+                    payload = payload[:-1]
+                return bytes(payload)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired("exiftool -stay_open", timeout)
+            try:
+                chunk = self._responses.get(timeout=remaining)
+            except queue.Empty as exc:
+                raise subprocess.TimeoutExpired("exiftool -stay_open", timeout) from exc
+            if chunk is None:
+                raise RuntimeError("ExifTool closed its output")
+            data.extend(chunk)
+
+    @staticmethod
+    def _marker_position(data: bytearray, marker: bytes) -> int:
+        start = 0
+        while True:
+            index = data.find(marker, start)
+            if index < 0:
+                return -1
+            after = index + len(marker)
+            after_ok = after == len(data) or data[after:after + 2] in (b"\n", b"\r\n")
+            if after_ok:
+                return index
+            start = index + 1
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
+        process = self._process
+        self._process = None
+        self._responses = None
+        if process is None:
+            return
+        try:
+            if process.stdin:
+                process.stdin.close()
+        except OSError:
+            pass
+        try:
+            process.terminate()
+            process.wait(timeout=1)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                process.kill()
+                process.wait(timeout=1)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if process.stdout:
+            process.stdout.close()
+
+
+_persistent: Optional[_PersistentExifTool] = None
+_persistent_lock = threading.Lock()
+
+
+def _get_persistent() -> _PersistentExifTool:
+    global _persistent
+    exe = get_exiftool_path()
+    if not exe:
+        raise OSError("ExifTool is not available")
+    with _persistent_lock:
+        if _persistent is None or _persistent.exe != exe:
+            if _persistent is not None:
+                _persistent.close()
+            _persistent = _PersistentExifTool(exe)
+        return _persistent
+
+
+def shutdown() -> None:
+    global _persistent
+    with _persistent_lock:
+        if _persistent is not None:
+            _persistent.close()
+            _persistent = None
+
+
+atexit.register(shutdown)
 
 
 # Tags we care about, mapped to the friendly field names used by the catalogue.
@@ -146,61 +299,110 @@ _TAG_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
-def extract(path: str | Path) -> dict:
-    """Read metadata for *path* via ExifTool.
+METADATA_BATCH_SIZE = 100
+MAX_COMMAND_CHARS = 24000
 
-    Returns a dict with friendly keys (see :data:`_TAG_MAP`) plus the raw
-    ``exiftool`` output under ``"raw"`` when available.  Returns an empty dict
-    on any failure so callers can fall back to Pillow.
-    """
+
+def extract(path: str | Path) -> dict:
+    """Read metadata for *path* via ExifTool."""
+    return extract_many([path]).get(str(Path(path)), {})
+
+
+def extract_many(paths) -> dict[str, dict]:
+    """Read metadata for multiple files, returning friendly fields by path."""
+    items = [Path(path) for path in paths]
+    if not items or not get_exiftool_path():
+        return {str(path): {} for path in items}
+    result: dict[str, dict] = {}
+    for batch in _metadata_batches(items):
+        result.update(_extract_batch(batch))
+    return result
+
+
+def _metadata_batches(paths: list[Path]):
+    batch: list[Path] = []
+    command_chars = 0
+    for path in paths:
+        path_chars = len(str(path)) + 3
+        if batch and (
+            len(batch) >= METADATA_BATCH_SIZE
+            or command_chars + path_chars > MAX_COMMAND_CHARS
+        ):
+            yield batch
+            batch = []
+            command_chars = 0
+        batch.append(path)
+        command_chars += path_chars
+    if batch:
+        yield batch
+
+
+def _extract_batch(paths: list[Path]) -> dict[str, dict]:
+    records = _run_metadata_command(paths)
+    if records is None:
+        if len(paths) == 1:
+            return {str(paths[0]): {}}
+        middle = len(paths) // 2
+        return {
+            **_extract_batch(paths[:middle]),
+            **_extract_batch(paths[middle:]),
+        }
+
+    by_source = {
+        _source_key(record.get("SourceFile")): record
+        for record in records
+        if isinstance(record, dict) and record.get("SourceFile")
+    }
+    ordered = len(records) == len(paths)
+    out: dict[str, dict] = {}
+    for index, path in enumerate(paths):
+        raw = by_source.get(_source_key(str(path)))
+        if raw is None and ordered:
+            raw = records[index]
+        out[str(path)] = _friendly_metadata(raw) if isinstance(raw, dict) else {}
+    return out
+
+
+def _run_metadata_command(paths: list[Path]) -> Optional[list[dict]]:
     exe = get_exiftool_path()
     if not exe:
-        return {}
-
-    # ``-m`` tolerates minor file errors (common with slightly damaged RAWs);
-    # values stay human readable (e.g. "1/250") which is what the UI shows.
-    # ``-c`` prints GPS coordinates as decimal degrees (the hemisphere letter
-    # remains in the value, and the Ref tags give the sign).
+        return None
     cmd = [exe, "-json", "-m", "-c", "%.8f"]
-    # Filename charset: on POSIX the filesystem encoding is UTF-8, so tell
-    # ExifTool to read filenames as UTF-8.  On Windows the standalone
-    # ``exiftool.exe`` receives argv through the system ANSI code page (e.g.
-    # CP1251), so forcing UTF-8 makes it reject non-ASCII paths with
-    # "Invalid filename encoding" — omit it there and let ExifTool use the
-    # system code page, which matches what it actually receives.
     if sys.platform != "win32":
         cmd += ["-charset", "filename=utf8"]
-    cmd.append(str(path))
+    cmd.extend(str(path) for path in paths)
     try:
         result = subprocess.run(
             cmd,
             capture_output=True,
-            timeout=READ_TIMEOUT,
+            timeout=READ_TIMEOUT + 2 * len(paths),
             **no_window_kwargs(),
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        log.debug("ExifTool metadata read failed for %s: %s", path, exc)
-        return {}
-
+        log.debug("ExifTool batch metadata read failed: %s", exc)
+        return None
     if not result.stdout:
         log.debug(
-            "ExifTool returned %s for %s: %s",
+            "ExifTool returned %s for a metadata batch: %s",
             result.returncode,
-            path,
             result.stderr[:200],
         )
-        return {}
-
-    # Some files produce warning exit codes but still valid JSON; parse first.
+        return None
     try:
-        data = json.loads(result.stdout.decode("utf-8", "replace"))
+        records = json.loads(result.stdout.decode("utf-8", "replace"))
     except (ValueError, UnicodeDecodeError):
-        log.debug("ExifTool produced invalid JSON for %s", path)
-        return {}
-    if not isinstance(data, list) or not data:
-        return {}
+        log.debug("ExifTool produced invalid JSON for a metadata batch")
+        return None
+    if not isinstance(records, list) or not records:
+        return None
+    return [record for record in records if isinstance(record, dict)]
 
-    raw = data[0]
+
+def _source_key(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path))) if path else ""
+
+
+def _friendly_metadata(raw: dict) -> dict:
     out: dict = {"raw": raw}
     for field, candidates in _TAG_MAP.items():
         for tag in candidates:
@@ -208,7 +410,6 @@ def extract(path: str | Path) -> dict:
                 out[field] = raw[tag]
                 break
 
-    # Some cameras only expose a combined "ImageSize" ("6000x4000") string.
     if "width" not in out or "height" not in out:
         size_text = raw.get("ImageSize") or raw.get("RawImageFullSize")
         if isinstance(size_text, str):
@@ -239,20 +440,35 @@ def read_binary_preview(
     if not exe:
         return None
 
+    use_persistent = True
     for tag in tags:
-        try:
-            result = subprocess.run(
-                [exe, "-b", "-m", f"-{tag}", str(path)],
-                capture_output=True,
-                timeout=PREVIEW_TIMEOUT,
-                **no_window_kwargs(),
-            )
-        except (OSError, subprocess.SubprocessError) as exc:
-            log.debug("ExifTool preview (%s) failed for %s: %s", tag, path, exc)
-            continue
+        data = None
+        if use_persistent and "\n" not in str(path) and "\r" not in str(path):
+            try:
+                data = _get_persistent().execute(
+                    ["-charset", "filename=utf8", "-b", "-m", f"-{tag}", str(path)],
+                    PREVIEW_TIMEOUT,
+                )
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                log.debug("Persistent ExifTool preview (%s) failed for %s: %s", tag, path, exc)
+                use_persistent = False
 
-        data = result.stdout
-        if result.returncode != 0 or not data:
+        if data is None:
+            try:
+                result = subprocess.run(
+                    [exe, "-b", "-m", f"-{tag}", str(path)],
+                    capture_output=True,
+                    timeout=PREVIEW_TIMEOUT,
+                    **no_window_kwargs(),
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                log.debug("ExifTool preview (%s) failed for %s: %s", tag, path, exc)
+                continue
+            if result.returncode != 0:
+                continue
+            data = result.stdout
+
+        if not data:
             continue
         if _looks_like_image(data):
             return data

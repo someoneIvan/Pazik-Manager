@@ -8,6 +8,7 @@ and tag dialogs.
 from __future__ import annotations
 
 import os
+from unittest.mock import Mock
 
 import pytest
 
@@ -463,6 +464,218 @@ def test_tag_assign_preserves_unchecked_state(qapp, populated):
     assert dialog._checks[tag_a.id].isChecked() is False
     assert dialog._checks[tag_b.id].isChecked() is True
     dialog.close()
+
+
+def test_tag_assign_without_changes_does_not_write(qapp, populated, monkeypatch):
+    from ui.tag_editor import TagAssignDialog
+
+    photo = populated.search(PhotoQuery())[0]
+    dialog = TagAssignDialog(populated, photo)
+
+    def forbidden(*args):
+        raise AssertionError("unchanged tags must not be written")
+
+    monkeypatch.setattr(populated, "set_photo_tags", forbidden)
+    assert dialog.changed_tag_ids == set()
+    dialog.accept()
+
+
+def test_assign_updates_only_tags_and_counters(qapp, populated, monkeypatch):
+    from ui.main_window import MainWindow
+
+    category = populated.list_categories()[0]
+    tag = populated.create_tag("Городской", category.id)
+    window = MainWindow(populated)
+    photo = window._photos[0]
+    window.gallery.select_photo_id(photo.id)
+    populated.add_tag_to_photo(photo.id, tag.id)
+
+    class Dialog:
+        changed_tag_ids = {tag.id}
+        tag_created = Mock()
+
+        def __init__(self, *args):
+            pass
+
+        def exec(self):
+            return True
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unrelated UI must not be rebuilt")
+
+    monkeypatch.setattr("ui.tag_editor.TagAssignDialog", Dialog)
+    monkeypatch.setattr(window.gallery, "set_photos", forbidden)
+    monkeypatch.setattr(window.sidebar, "reload", forbidden)
+    monkeypatch.setattr(window.photo_info, "_fill_preview", forbidden)
+    window._assign_tags_current()
+
+    assert window.sidebar._tag_items[tag.id].text(1) == "1"
+    assert window.sidebar._quick_items["untagged"].text(1) == "1"
+    assert [t.id for t in window.photo_info._photo.tags] == [tag.id]
+    assert [t.id for t in window._photos_by_id[photo.id].tags] == [tag.id]
+    window.close()
+
+
+def test_assign_refreshes_gallery_for_changed_tag_filter(
+    qapp, populated, monkeypatch
+):
+    from ui.main_window import MainWindow
+
+    category = populated.list_categories()[0]
+    tag = populated.create_tag("Городской", category.id)
+    photo = populated.search(PhotoQuery())[0]
+    populated.add_tag_to_photo(photo.id, tag.id)
+    window = MainWindow(populated)
+    window._on_tag_selected(tag.id)
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 1
+    window.gallery.select_photo_id(photo.id)
+    populated.remove_tag_from_photo(photo.id, tag.id)
+    refreshes = []
+    original_refresh = window._refresh_gallery
+
+    def counted_refresh():
+        refreshes.append(True)
+        original_refresh()
+
+    class Dialog:
+        changed_tag_ids = {tag.id}
+        tag_created = Mock()
+
+        def __init__(self, *args):
+            pass
+
+        def exec(self):
+            return True
+
+    monkeypatch.setattr("ui.tag_editor.TagAssignDialog", Dialog)
+    monkeypatch.setattr(window, "_refresh_gallery", counted_refresh)
+    window._assign_tags_current()
+
+    assert len(refreshes) == 1
+    assert window.gallery.photo_count() == 0
+    assert window.sidebar._tag_items[tag.id].text(1) == "0"
+    window.close()
+
+
+def test_tag_changes_refresh_untagged_and_search_views(qapp, populated):
+    from ui.main_window import MainWindow
+
+    category = populated.list_categories()[0]
+    tag = populated.create_tag("Городской", category.id)
+    photo = populated.search(PhotoQuery())[0]
+    window = MainWindow(populated)
+    window._on_section_selected("untagged")
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 2
+    window.gallery.select_photo_id(photo.id)
+
+    populated.add_tag_to_photo(photo.id, tag.id)
+    window.photo_info.refresh_tags()
+    window._on_tags_changed({tag.id})
+    assert window.gallery.photo_count() == 1
+    assert window.sidebar._quick_items["untagged"].text(1) == "1"
+
+    window._on_section_selected("all")
+    window._on_search_changed("Городской")
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 1
+    populated.remove_tag_from_photo(photo.id, tag.id)
+    window.photo_info.refresh_tags()
+    window._on_tags_changed({tag.id})
+    assert window.gallery.photo_count() == 0
+    window.close()
+
+
+def test_deleted_tag_refreshes_its_active_filter(qapp, populated):
+    from ui.main_window import MainWindow
+
+    category = populated.list_categories()[0]
+    tag = populated.create_tag("Городской", category.id)
+    photo = populated.search(PhotoQuery())[0]
+    populated.add_tag_to_photo(photo.id, tag.id)
+    window = MainWindow(populated)
+    window._on_tag_selected(tag.id)
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 1
+
+    tag.photo_count = 1
+    populated.delete_tag(tag.id)
+    window._on_tag_deleted(tag)
+    assert window.gallery.photo_count() == 0
+    assert tag.id not in window.sidebar._tag_items
+    window.close()
+
+
+def test_tag_manager_create_and_delete_update_only_affected_rows(
+    qapp, populated, monkeypatch
+):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from ui.main_window import MainWindow
+    from ui.tag_editor import TagManagerDialog
+
+    window = MainWindow(populated)
+    photo = window._photos[0]
+    window.gallery.select_photo_id(photo.id)
+    manager = TagManagerDialog(populated)
+    category = populated.list_categories()[0]
+    manager._select(("category", category.id))
+    manager.tag_created.connect(window.sidebar.upsert_tag)
+    manager.tag_deleted.connect(window._on_tag_deleted)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("main window must not be rebuilt")
+
+    monkeypatch.setattr(window.gallery, "set_photos", forbidden)
+    monkeypatch.setattr(window.sidebar, "reload", forbidden)
+    monkeypatch.setattr(window.photo_info, "_fill_preview", forbidden)
+    monkeypatch.setattr(
+        "ui.tag_editor.QInputDialog.getText",
+        lambda *args, **kwargs: ("Городской", True),
+    )
+    manager._add_tag()
+    tag = next(t for t in populated.list_tags() if t.name == "Городской")
+    assert window.sidebar._tag_items[tag.id].text(0) == "Городской"
+    assert window.sidebar._tag_root.text(1) == "1"
+
+    populated.add_tag_to_photo(photo.id, tag.id)
+    window.photo_info.refresh_tags()
+    window.sidebar.update_tag_counts({tag.id})
+    manager._select(("tag", tag.id))
+    monkeypatch.setattr(
+        "ui.tag_editor.QMessageBox.question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Yes,
+    )
+    manager._delete()
+
+    assert tag.id not in window.sidebar._tag_items
+    assert window.sidebar._tag_root.text(1) == "0"
+    assert window.sidebar._quick_items["untagged"].text(1) == "2"
+    assert window.photo_info._photo.tags == []
+    manager.close()
+    window.close()
+
+
+def test_tag_manager_close_without_changes_does_not_refresh(
+    qapp, populated, monkeypatch
+):
+    from ui.main_window import MainWindow
+    from ui.tag_editor import TagManagerDialog
+
+    window = MainWindow(populated)
+    dialog = TagManagerDialog(populated)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unchanged manager must not refresh main window")
+
+    monkeypatch.setattr("ui.main_window.TagManagerDialog", lambda *args: dialog)
+    monkeypatch.setattr(dialog, "exec", lambda: False)
+    monkeypatch.setattr(window.sidebar, "reload", forbidden)
+    monkeypatch.setattr(window, "_refresh_gallery", forbidden)
+    window.open_tag_manager()
+    dialog.close()
+    window.close()
 
 
 def test_neutral_palette_and_primary_button_hover(qapp):

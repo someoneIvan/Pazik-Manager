@@ -13,7 +13,7 @@ pytest.importorskip("PyQt6")
 from PyQt6.QtCore import Qt  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
-from core.catalog import Catalog  # noqa: E402
+from core.catalog import Catalog, PhotoQuery  # noqa: E402
 from core.scanner import Scanner  # noqa: E402
 from tests.conftest import make_jpeg  # noqa: E402
 
@@ -124,6 +124,7 @@ def test_vehicle_assign_dialog_links_and_preserves_roles(qapp, populated):
     assert dialog._checks[bus.id].isChecked()
     dialog.search.clear()
     dialog._checks[tram.id].setChecked(True)
+    assert dialog.changed_vehicle_ids == {bus.id}
     dialog.accept()
 
     linked = {v.id: v.photo_role for v in populated.get_photo_vehicles(photo.id)}
@@ -150,6 +151,157 @@ def test_main_window_vehicle_selection_filters_gallery(qapp, populated):
     window._on_section_selected("all")
     window._refresh_gallery()
     assert window.gallery.photo_count() == 2
+    window.close()
+
+
+def test_assign_updates_only_vehicles_and_counters(qapp, populated, monkeypatch):
+    from ui.main_window import MainWindow
+
+    vehicle = populated.create_vehicle("1234")
+    photo = populated.search(PhotoQuery())[0]
+    window = MainWindow(populated)
+    window.gallery.select_photo_id(photo.id)
+    populated.add_vehicle_to_photo(photo.id, vehicle.id)
+    assert window.sidebar._vehicle_items[vehicle.id].text(1) == "0"
+
+    class Dialog:
+        changed_vehicle_ids = {vehicle.id}
+
+        def __init__(self, *args):
+            pass
+
+        def exec(self):
+            return True
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unrelated UI must not be rebuilt")
+
+    monkeypatch.setattr("ui.main_window.VehicleAssignDialog", Dialog)
+    monkeypatch.setattr(window.gallery, "set_photos", forbidden)
+    monkeypatch.setattr(window.sidebar, "reload", forbidden)
+    monkeypatch.setattr(window.photo_info, "_fill_preview", forbidden)
+    window._assign_vehicles_current()
+
+    assert window.sidebar._vehicle_items[vehicle.id].text(1) == "1"
+    assert [v.id for v in populated.get_photo_vehicles(photo.id)] == [vehicle.id]
+    assert window.photo_info.vehicles_layout.count() == 1
+    window.close()
+
+
+def test_add_vehicle_inserts_only_new_sidebar_item(qapp, populated, monkeypatch):
+    from ui.main_window import MainWindow
+
+    window = MainWindow(populated)
+    first = populated.create_vehicle("2002", city="Москва")
+    second = populated.create_vehicle("1001", city="Москва")
+
+    class Dialog:
+        vehicle = first
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def exec(self):
+            return True
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("unrelated UI must not be rebuilt")
+
+    monkeypatch.setattr("ui.main_window.VehicleCardDialog", Dialog)
+    monkeypatch.setattr(window.sidebar, "reload", forbidden)
+    monkeypatch.setattr(window.gallery, "set_photos", forbidden)
+    monkeypatch.setattr(window.photo_info, "_fill_preview", forbidden)
+    window.add_vehicle_card()
+    window.sidebar.upsert_vehicle(second)
+
+    assert window.sidebar._vehicle_items[first.id].text(0) == "№ 2002"
+    group = window.sidebar._vehicle_groups["Москва"]
+    assert [group.child(i).text(0) for i in range(group.childCount())] == [
+        "№ 1001",
+        "№ 2002",
+    ]
+    assert window.sidebar._vehicle_root.text(1) == "2"
+    assert window.sidebar._current_payload() == ("section", "all")
+    window.close()
+
+
+def test_assign_new_vehicle_reloads_only_sidebar_structure(
+    qapp, populated, monkeypatch
+):
+    from ui.main_window import MainWindow
+
+    photo = populated.search(PhotoQuery())[0]
+    window = MainWindow(populated)
+    window.gallery.select_photo_id(photo.id)
+    vehicle = populated.create_vehicle("2002")
+    populated.add_vehicle_to_photo(photo.id, vehicle.id)
+    reloads = []
+    original_reload = window.sidebar.reload
+
+    def counted_reload(*args, **kwargs):
+        reloads.append(True)
+        return original_reload(*args, **kwargs)
+
+    class Dialog:
+        changed_vehicle_ids = {vehicle.id}
+
+        def __init__(self, *args):
+            pass
+
+        def exec(self):
+            return True
+
+    monkeypatch.setattr("ui.main_window.VehicleAssignDialog", Dialog)
+    monkeypatch.setattr(window.sidebar, "reload", counted_reload)
+    monkeypatch.setattr(
+        window.gallery,
+        "set_photos",
+        lambda *args: (_ for _ in ()).throw(AssertionError("gallery rebuilt")),
+    )
+    window._assign_vehicles_current()
+
+    assert len(reloads) == 1
+    assert window.sidebar._vehicle_items[vehicle.id].text(1) == "1"
+    window.close()
+
+
+def test_assign_refreshes_gallery_only_for_changed_vehicle_filter(
+    qapp, populated, monkeypatch
+):
+    from ui.main_window import MainWindow
+
+    vehicle = populated.create_vehicle("1234")
+    photo = populated.search(PhotoQuery())[0]
+    populated.add_vehicle_to_photo(photo.id, vehicle.id)
+    window = MainWindow(populated)
+    window._on_vehicle_selected(vehicle.id)
+    window._refresh_gallery()
+    assert window.gallery.photo_count() == 1
+    window.gallery.select_photo_id(photo.id)
+    populated.remove_vehicle_from_photo(photo.id, vehicle.id)
+    refreshes = []
+    original_refresh = window._refresh_gallery
+
+    def counted_refresh():
+        refreshes.append(True)
+        original_refresh()
+
+    class Dialog:
+        changed_vehicle_ids = {vehicle.id}
+
+        def __init__(self, *args):
+            pass
+
+        def exec(self):
+            return True
+
+    monkeypatch.setattr("ui.main_window.VehicleAssignDialog", Dialog)
+    monkeypatch.setattr(window, "_refresh_gallery", counted_refresh)
+    window._assign_vehicles_current()
+
+    assert len(refreshes) == 1
+    assert window.gallery.photo_count() == 0
+    assert window.sidebar._vehicle_items[vehicle.id].text(1) == "0"
     window.close()
 
 

@@ -87,11 +87,11 @@ def test_rescan_does_not_reextract_metadata(catalog: Catalog, tmp_path, monkeypa
 
     calls: list = []
 
-    def fail_extract(path):
-        calls.append(path)
+    def fail_extract(paths):
+        calls.extend(paths)
         raise AssertionError("metadata should not be re-read")
 
-    monkeypatch.setattr("core.scanner.metadata.extract", fail_extract)
+    monkeypatch.setattr("core.scanner.metadata.extract_many", fail_extract)
     result = Scanner(catalog).scan_library(lib)
     assert result.skipped == 1
     assert calls == []
@@ -117,9 +117,12 @@ def test_scan_imports_exif_location_and_keeps_manual_edits(
     lib = catalog.add_library(tmp_path)
     path = make_jpeg(tmp_path / "geo.jpg")
     monkeypatch.setattr(
-        "core.scanner.metadata.extract",
-        lambda _path: PhotoMetadata(width=800, height=600, latitude=10.0,
-                                    longitude=20.0),
+        "core.scanner.metadata.extract_many",
+        lambda paths: {
+            str(path): PhotoMetadata(width=800, height=600, latitude=10.0,
+                                     longitude=20.0)
+            for path in paths
+        },
     )
     Scanner(catalog).scan_library(lib)
 
@@ -153,9 +156,12 @@ def test_pending_geo_rows_are_read_once(catalog: Catalog, tmp_path, monkeypatch)
     catalog.commit()
 
     monkeypatch.setattr(
-        "core.scanner.metadata.extract",
-        lambda _path: PhotoMetadata(width=800, height=600, latitude=10.0,
-                                    longitude=20.0),
+        "core.scanner.metadata.extract_many",
+        lambda paths: {
+            str(path): PhotoMetadata(width=800, height=600, latitude=10.0,
+                                     longitude=20.0)
+            for path in paths
+        },
     )
     Scanner(catalog).scan_library(lib)
 
@@ -170,14 +176,20 @@ def test_failed_metadata_read_keeps_known_location(catalog: Catalog, tmp_path, m
     lib = catalog.add_library(tmp_path)
     path = make_jpeg(tmp_path / "kept.jpg")
     monkeypatch.setattr(
-        "core.scanner.metadata.extract",
-        lambda _path: PhotoMetadata(width=800, height=600, latitude=10.0,
-                                    longitude=20.0),
+        "core.scanner.metadata.extract_many",
+        lambda paths: {
+            str(path): PhotoMetadata(width=800, height=600, latitude=10.0,
+                                     longitude=20.0)
+            for path in paths
+        },
     )
     Scanner(catalog).scan_library(lib)
 
     # The file changes, but this time the metadata read comes back empty.
-    monkeypatch.setattr("core.scanner.metadata.extract", lambda _path: PhotoMetadata())
+    monkeypatch.setattr(
+        "core.scanner.metadata.extract_many",
+        lambda paths: {str(path): PhotoMetadata() for path in paths},
+    )
     make_jpeg(path, size=(640, 480), color=(1, 2, 3))
     Scanner(catalog).scan_library(lib)
 
@@ -355,3 +367,50 @@ def test_moved_file_keeps_tags_within_one_scan(catalog: Catalog, tmp_path):
     only = catalog.search(PhotoQuery())[0]
     assert Path(only.path) == dst.resolve()
     assert [t.name for t in catalog.get_photo(only.id).tags] == ["204"]
+
+
+def test_scan_batches_metadata_and_uses_preloaded_photo_rows(
+    catalog: Catalog, tmp_path, monkeypatch
+):
+    from core.metadata import PhotoMetadata
+
+    lib = catalog.add_library(tmp_path)
+    paths = [make_jpeg(tmp_path / f"{index}.jpg") for index in range(5)]
+    monkeypatch.setattr("core.scanner.exiftool.METADATA_BATCH_SIZE", 2)
+    metadata_calls = []
+
+    def fake_extract_many(batch):
+        metadata_calls.append([str(path) for path in batch])
+        return {
+            str(path): PhotoMetadata(width=800, height=600, orientation=1)
+            for path in batch
+        }
+
+    monkeypatch.setattr("core.scanner.metadata.extract_many", fake_extract_many)
+    original_query = catalog.db.query
+    preload_calls = []
+
+    def checked_query(sql, params=()):
+        if "SELECT id, path, size_bytes, mtime" in sql:
+            preload_calls.append(sql)
+        if "FROM photos WHERE library_id = ? AND path = ?" in sql:
+            raise AssertionError("photo rows must come from the preloaded dictionary")
+        return original_query(sql, params)
+
+    monkeypatch.setattr(catalog.db, "query", checked_query)
+    first = Scanner(catalog).scan_library(lib)
+
+    assert first.added == 5
+    assert [len(call) for call in metadata_calls] == [2, 2, 1]
+    assert len(preload_calls) == 1
+
+    second = Scanner(catalog).scan_library(lib)
+    assert second.skipped == 5
+    assert len(metadata_calls) == 3
+    assert len(preload_calls) == 2
+
+    make_jpeg(paths[2], size=(200, 150), color=(1, 2, 3))
+    third = Scanner(catalog).scan_library(lib)
+    assert third.updated == 1
+    assert third.skipped == 4
+    assert metadata_calls[-1] == [str(paths[2])]

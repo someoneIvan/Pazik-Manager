@@ -52,23 +52,26 @@ class PhotoMetadata:
 def extract(path: str | Path) -> PhotoMetadata:
     """Extract normalised metadata for *path* (never modifies the file)."""
     path = Path(path)
-    ext = path.suffix.lower().lstrip(".")
-    meta = PhotoMetadata()
+    return extract_many([path])[str(path)]
 
-    used_exiftool = False
-    if exiftool.is_available():
-        data = exiftool.extract(path)
+
+def extract_many(paths) -> dict[str, PhotoMetadata]:
+    items = [Path(path) for path in paths]
+    raw_data = exiftool.extract_many(items) if exiftool.is_available() else {}
+    result: dict[str, PhotoMetadata] = {}
+    for path in items:
+        meta = PhotoMetadata()
+        data = raw_data.get(str(path), {})
         if data:
             _apply_exiftool(meta, data)
-            used_exiftool = True
 
-    # Gap-fill (and the only source when ExifTool is absent) for raster files.
-    if ext in RASTER_EXTENSIONS and (
-        not used_exiftool or meta.width is None or meta.date_taken is None
-    ):
-        _apply_pillow(meta, path)
-
-    return meta
+        ext = path.suffix.lower().lstrip(".")
+        if ext in RASTER_EXTENSIONS and (
+            not data or meta.width is None or meta.date_taken is None
+        ):
+            _apply_pillow(meta, path)
+        result[str(path)] = meta
+    return result
 
 
 # ---------------------------------------------------------------------------

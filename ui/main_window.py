@@ -253,6 +253,7 @@ class MainWindow(QMainWindow):
         self.filters.changed.connect(self._schedule_refresh)
         self.photo_info = PhotoInfo(self.catalog)
         self.photo_info.tags_changed.connect(self._on_tags_changed)
+        self.photo_info.tag_created.connect(self.sidebar.upsert_tag)
         self.photo_info.vehicles_changed.connect(self._on_vehicles_changed)
         self.photo_info.open_requested.connect(self._open_viewer)
         self.photo_info.explorer_requested.connect(self._show_in_explorer_by_id)
@@ -792,9 +793,30 @@ class MainWindow(QMainWindow):
 
     def open_tag_manager(self) -> None:
         dialog = TagManagerDialog(self.catalog, self)
+        dialog.tag_created.connect(self.sidebar.upsert_tag)
+        dialog.tag_deleted.connect(self._on_tag_deleted)
         dialog.exec()
-        self.sidebar.reload(keep_selection=True)
-        self._refresh_gallery()
+        if dialog.needs_full_reload:
+            self.sidebar.reload(keep_selection=True)
+            self._refresh_gallery()
+
+    def _on_tag_deleted(self, tag) -> None:
+        self.sidebar.remove_tag(tag)
+        self.photo_info.refresh_tags()
+        selected_id = self.gallery.selected_photo_id()
+        current = self.photo_info._photo
+        cached = self._photos_by_id.get(selected_id)
+        if cached is not None and current is not None and current.id == selected_id:
+            cached.tags = list(current.tags)
+        if (
+            self._tag_id == tag.id
+            or (self._section == "untagged" and tag.photo_count)
+            or (
+                self._search_text
+                and self._search_text.casefold() in tag.name.casefold()
+            )
+        ):
+            self._refresh_gallery()
 
     def open_depot_manager(self) -> None:
         dialog = DepotManagerDialog(self.catalog, self)
@@ -808,8 +830,8 @@ class MainWindow(QMainWindow):
     def add_vehicle_card(self) -> None:
         dialog = VehicleCardDialog(self.catalog, parent=self)
         if dialog.exec():
-            self.sidebar.reload(keep_selection=True)
             if dialog.vehicle is not None:
+                self.sidebar.upsert_vehicle(dialog.vehicle)
                 self.statusBar().showMessage(
                     f"Карточка сохранена: {vehicle_label(dialog.vehicle)}", 5000
                 )
@@ -819,9 +841,7 @@ class MainWindow(QMainWindow):
         dialog = VehicleCardDialog(self.catalog, vehicle, self)
         if dialog.exec():
             self.sidebar.reload(keep_selection=True)
-            self._refresh_gallery()
-            if self.gallery.selected_photo_id() is not None:
-                self._on_photo_selected(self.gallery.selected_photo_id())
+            self.photo_info.refresh_vehicles()
 
     def delete_vehicle_card(self, vehicle_id: int) -> None:
         vehicle = self.catalog.get_vehicle(vehicle_id)
@@ -854,12 +874,19 @@ class MainWindow(QMainWindow):
             return
         dialog = VehicleAssignDialog(self.catalog, photo, self)
         if dialog.exec():
-            self._on_photo_selected(photo_id)
-            self._on_vehicles_changed()
+            changed_ids = dialog.changed_vehicle_ids
+            self.photo_info.refresh_vehicles()
+            self._on_vehicles_changed(changed_ids)
 
-    def _on_vehicles_changed(self) -> None:
-        self.sidebar.reload(keep_selection=True)
-        self._refresh_gallery()
+    def _on_vehicles_changed(self, changed_vehicle_ids=()) -> None:
+        changed_ids = set(changed_vehicle_ids)
+        if not changed_ids:
+            return
+        missing_ids = self.sidebar.update_vehicle_counts(changed_ids)
+        if missing_ids:
+            self.sidebar.reload(keep_selection=True)
+        if self._vehicle_id in changed_ids:
+            self._refresh_gallery()
 
     def _about(self) -> None:
         QMessageBox.about(self, "О Pazik Manager", about_html())
@@ -1171,9 +1198,22 @@ class MainWindow(QMainWindow):
         if self._section == "map":
             self._schedule_refresh()
 
-    def _on_tags_changed(self) -> None:
-        self.sidebar.reload(keep_selection=True)
-        self._refresh_gallery()
+    def _on_tags_changed(self, changed_tag_ids=()) -> None:
+        changed_ids = set(changed_tag_ids)
+        if not changed_ids:
+            return
+        self.sidebar.update_tag_counts(changed_ids)
+        selected_id = self.gallery.selected_photo_id()
+        current = self.photo_info._photo
+        cached = self._photos_by_id.get(selected_id)
+        if cached is not None and current is not None and current.id == selected_id:
+            cached.tags = list(current.tags)
+        if (
+            self._tag_id in changed_ids
+            or self._section == "untagged"
+            or self._search_text
+        ):
+            self._refresh_gallery()
 
     def _schedule_refresh(self) -> None:
         self._refresh_timer.start()
@@ -1371,9 +1411,10 @@ class MainWindow(QMainWindow):
         from .tag_editor import TagAssignDialog
 
         dialog = TagAssignDialog(self.catalog, photo, self)
+        dialog.tag_created.connect(self.sidebar.upsert_tag)
         if dialog.exec():
-            self._on_photo_selected(photo_id)
-            self._on_tags_changed()
+            self.photo_info.refresh_tags(photo)
+            self._on_tags_changed(dialog.changed_tag_ids)
 
     # --------------------------------------------------------------- helpers
     def _info(self, title: str, message: str) -> None:
@@ -1404,5 +1445,8 @@ class MainWindow(QMainWindow):
             tile_loader().shutdown()
         except Exception:  # pragma: no cover - shutdown must never block exit
             pass
+        from core import exiftool
+
+        exiftool.shutdown()
         self.catalog.close()
         super().closeEvent(event)

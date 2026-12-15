@@ -595,6 +595,7 @@ class VehicleAssignDialog(_ThemedDialog):
 
         linked = catalog.get_photo_vehicles(photo.id)
         self._checked: set[int] = {vehicle.id for vehicle in linked}
+        self._initial_checked = set(self._checked)
         self._roles: dict[int, Optional[str]] = {
             vehicle.id: vehicle.photo_role for vehicle in linked
         }
@@ -792,10 +793,15 @@ class VehicleAssignDialog(_ThemedDialog):
             self._checks.clear()
             self._rebuild()
 
+    @property
+    def changed_vehicle_ids(self) -> set[int]:
+        return self._initial_checked ^ self._selected_ids()
+
     def accept(self) -> None:
-        assignments = [
-            (vehicle_id, self._roles.get(vehicle_id))
-            for vehicle_id in sorted(self._selected_ids())
-        ]
-        self.catalog.set_photo_vehicles(self.photo.id, assignments)
+        if self.changed_vehicle_ids:
+            assignments = [
+                (vehicle_id, self._roles.get(vehicle_id))
+                for vehicle_id in sorted(self._selected_ids())
+            ]
+            self.catalog.set_photo_vehicles(self.photo.id, assignments)
         super().accept()

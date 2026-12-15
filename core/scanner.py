@@ -108,29 +108,14 @@ class Scanner:
         # at the end and flags the old row.
         present_paths: set[str] = {str(path) for path in files}
 
-        for index, path in enumerate(files, start=1):
-            if self._cancelled():
-                result.cancelled = True
-                break
-
-            self._report(index, total, str(path))
-            try:
-                self._process_file(
-                    library,
-                    path,
-                    result,
-                    make_thumbnails=make_thumbnails,
-                    regenerate_thumbnails=regenerate_thumbnails,
-                    present_paths=present_paths,
-                )
-            except Exception as exc:  # pragma: no cover - defensive
-                result.errors += 1
-                result.error_messages.append(f"{path}: {exc}")
-                log.exception("Failed to process %s", path)
-
-            if index % COMMIT_EVERY == 0:
-                self.catalog.commit()
-
+        self._scan_files(
+            library,
+            files,
+            result,
+            make_thumbnails=make_thumbnails,
+            regenerate_thumbnails=regenerate_thumbnails,
+            present_paths=present_paths,
+        )
         self.catalog.commit()
 
         # Only reconcile missing files after a *complete* scan: a cancelled scan
@@ -165,45 +150,99 @@ class Scanner:
         self._report(0, total, "")
         present_paths = {str(p) for p in paths}
 
-        for index, raw in enumerate(paths, start=1):
-            if self._cancelled():
-                result.cancelled = True
-                break
-
-            path = Path(raw)
-            self._report(index, total, str(path))
-            try:
-                if not path.is_file():
-                    # The file vanished since the listing; flag just this row
-                    # (never the rest of the library).
-                    self.catalog.db.execute(
-                        "UPDATE photos SET is_missing = 1 "
-                        "WHERE library_id = ? AND path = ?",
-                        (library.id, str(path)),
-                    )
-                    result.missing += 1
-                    continue
-                result.found += 1
-                self._process_file(
-                    library,
-                    path,
-                    result,
-                    make_thumbnails=make_thumbnails,
-                    regenerate_thumbnails=regenerate_thumbnails,
-                    present_paths=present_paths,
-                )
-            except Exception as exc:  # pragma: no cover - defensive
-                result.errors += 1
-                result.error_messages.append(f"{path}: {exc}")
-                log.exception("Failed to process %s", path)
-
-            if index % COMMIT_EVERY == 0:
-                self.catalog.commit()
-
+        files = [Path(raw) for raw in paths]
+        self._scan_files(
+            library,
+            files,
+            result,
+            make_thumbnails=make_thumbnails,
+            regenerate_thumbnails=regenerate_thumbnails,
+            present_paths=present_paths,
+            targeted=True,
+        )
         self.catalog.commit()
         result.duration = time.perf_counter() - start
         self._report(total, total, "")
         return result
+
+    def _scan_files(
+        self,
+        library: Library,
+        files: list[Path],
+        result: ScanResult,
+        make_thumbnails: bool,
+        regenerate_thumbnails: bool,
+        present_paths: set[str],
+        targeted: bool = False,
+    ) -> None:
+        rows = self.catalog.db.query(
+            "SELECT id, path, size_bytes, mtime, thumb_name, width, date_taken, "
+            "content_hash, is_missing, geo_source, orientation FROM photos "
+            "WHERE library_id = ?",
+            (library.id,),
+        )
+        rows_by_path = {row["path"]: row for row in rows}
+        rows_by_id = {int(row["id"]): row for row in rows}
+        total = len(files)
+
+        for start in range(0, total, exiftool.METADATA_BATCH_SIZE):
+            batch = files[start:start + exiftool.METADATA_BATCH_SIZE]
+            pending = []
+            for offset, path in enumerate(batch):
+                index = start + offset + 1
+                if self._cancelled():
+                    result.cancelled = True
+                    break
+                self._report(index, total, str(path))
+                try:
+                    task = self._prepare_file(
+                        library,
+                        path,
+                        result,
+                        rows_by_path,
+                        make_thumbnails=make_thumbnails,
+                        regenerate_thumbnails=regenerate_thumbnails,
+                        targeted=targeted,
+                    )
+                    if task is not None:
+                        task["index"] = index
+                        pending.append(task)
+                except Exception as exc:  # pragma: no cover - defensive
+                    result.errors += 1
+                    result.error_messages.append(f"{path}: {exc}")
+                    log.exception("Failed to process %s", path)
+
+            if result.cancelled:
+                break
+
+            metadata_by_path = self._read_metadata_batch(
+                [task["path"] for task in pending]
+            )
+            for task in pending:
+                index = task["index"]
+                if self._cancelled():
+                    result.cancelled = True
+                    break
+                try:
+                    self._process_file(
+                        library,
+                        task,
+                        metadata_by_path.get(str(task["path"]), {}),
+                        result,
+                        rows_by_path,
+                        rows_by_id,
+                        make_thumbnails=make_thumbnails,
+                        regenerate_thumbnails=regenerate_thumbnails,
+                        present_paths=present_paths,
+                    )
+                except Exception as exc:  # pragma: no cover - defensive
+                    result.errors += 1
+                    result.error_messages.append(f"{task['path']}: {exc}")
+                    log.exception("Failed to process %s", task["path"])
+                if index % COMMIT_EVERY == 0:
+                    self.catalog.commit()
+            if result.cancelled:
+                break
 
     # -- discovery ---------------------------------------------------------
     def _discover(self, root: Path) -> tuple[list[Path], list[str]]:
@@ -229,107 +268,136 @@ class Scanner:
         return found, errors
 
     # -- per-file ----------------------------------------------------------
-    def _process_file(
+    def _prepare_file(
         self,
         library: Library,
         path: Path,
         result: ScanResult,
+        rows_by_path: dict,
         make_thumbnails: bool,
         regenerate_thumbnails: bool,
-        present_paths: set[str],
-    ) -> None:
+        targeted: bool,
+    ) -> Optional[dict]:
+        if targeted and not path.is_file():
+            self.catalog.db.execute(
+                "UPDATE photos SET is_missing = 1 WHERE library_id = ? AND path = ?",
+                (library.id, str(path)),
+            )
+            result.missing += 1
+            return None
+
         signature = identification.file_signature(path)
         if signature is None:
-            return
+            return None
         size, mtime = signature
+        if targeted:
+            result.found += 1
 
-        row = self.catalog.db.query_one(
-            "SELECT id, size_bytes, mtime, thumb_name, width, date_taken, "
-            "content_hash, is_missing, geo_source, orientation FROM photos "
-            "WHERE library_id = ? AND path = ?",
-            (library.id, str(path)),
-        )
-
+        row = rows_by_path.get(str(path))
+        photo_id = int(row["id"]) if row is not None else None
+        changed = True
+        thumb_outdated = False
         if row is not None:
-            photo_id = int(row["id"])
             changed = self._content_changed(row, size, mtime)
-            # Retry metadata extraction only when it can plausibly succeed:
-            # raster files via Pillow, RAW only when ExifTool is installed.
             ext = path.suffix.lower().lstrip(".")
             can_read_metadata = ext in RASTER_EXTENSIONS or exiftool.is_available()
-            # "pending" marks photos indexed before geotags existed (schema v3);
-            # a NULL orientation marks rows from before orientation existed (v6).
             needs_metadata = can_read_metadata and (
                 row["width"] is None
                 or row["geo_source"] == "pending"
                 or row["orientation"] is None
             )
-            # A stored thumbnail name that no longer matches the current cache
-            # naming (e.g. after CACHE_VERSION was bumped) is rebuilt once,
-            # even though the file itself is unchanged.
             thumb_outdated = (
                 make_thumbnails
                 and row["thumb_name"] is not None
                 and row["thumb_name"]
                 != f"{thumbnail.cache_name(path, size, mtime)}.jpg"
             )
-
             if (
                 not changed
                 and not needs_metadata
                 and not regenerate_thumbnails
                 and not thumb_outdated
             ):
-                # Unchanged file: do not touch metadata or the thumbnail.
                 if row["is_missing"]:
                     self.catalog.mark_present(photo_id)
                     result.updated += 1
                 else:
                     result.skipped += 1
-                return
+                return None
             result.updated += 1
-        else:
-            # Unknown path: perhaps the file was moved since the last scan.
+
+        return {
+            "path": path,
+            "size": size,
+            "mtime": mtime,
+            "row": row,
+            "photo_id": photo_id,
+            "changed": changed,
+            "thumb_outdated": thumb_outdated,
+        }
+
+    def _process_file(
+        self,
+        library: Library,
+        task: dict,
+        extracted_metadata: dict,
+        result: ScanResult,
+        rows_by_path: dict,
+        rows_by_id: dict,
+        make_thumbnails: bool,
+        regenerate_thumbnails: bool,
+        present_paths: set[str],
+    ) -> None:
+        path = task["path"]
+        size, mtime = task["size"], task["mtime"]
+        row = task["row"]
+        photo_id = task["photo_id"]
+        changed = task["changed"]
+        thumb_outdated = task["thumb_outdated"]
+
+        if photo_id is None:
             photo_id = self._maybe_relocate(
                 library, path, size, result, present_paths
             )
-            changed = True
-            thumb_outdated = False
+            if photo_id is not None:
+                row = rows_by_id.get(photo_id)
+                if row is not None:
+                    rows_by_path.pop(row["path"], None)
+                    rows_by_path[str(path)] = row
 
         fields: dict = {"size_bytes": size, "mtime": mtime}
-        meta = self._read_metadata(path)
-        # An empty result means the read failed or was skipped; in that case the
-        # previously known location is kept instead of being wiped.
+        meta = dict(extracted_metadata)
         has_metadata = bool(meta)
         latitude = meta.pop("latitude", None)
         longitude = meta.pop("longitude", None)
         fields.update(meta)
 
-        # A location the user set or cleared by hand is never overwritten.
-        if has_metadata and not self._has_manual_geo(photo_id):
+        current_row = rows_by_id.get(photo_id) if photo_id is not None else None
+        manual_geo = current_row is not None and current_row["geo_source"] == "manual"
+        if has_metadata and not manual_geo:
             located = latitude is not None and longitude is not None
             fields["latitude"] = latitude if located else None
             fields["longitude"] = longitude if located else None
             fields["geo_source"] = "exif" if located else "none"
 
-        # Orientation needs an explicit sentinel: NULL means "never read" and
-        # triggers the one-time re-read above, so a successful read that found
-        # no Orientation tag must write 0 — otherwise it would re-read forever.
         if has_metadata and "orientation" not in fields:
             fields["orientation"] = 0
 
         if photo_id is None:
-            # New photo: fingerprint it and render the first thumbnail.
             fields["content_hash"] = identification.partial_hash(path)
             if make_thumbnails:
                 thumb = thumbnail.get_thumbnail(path, size, mtime)
                 if thumb:
                     fields["thumb_name"] = thumb.name
-            self.catalog.upsert_photo(library.id, str(path), **fields)
+            saved_id = self.catalog.upsert_photo(
+                library.id, str(path), lookup_existing=False, **fields
+            )
+            self._remember_photo_row(
+                rows_by_path, rows_by_id, row, saved_id, path, fields
+            )
             result.added += 1
             return
 
-        # Existing (or relocated) row that needs refreshing.
         if changed or not row or not row["content_hash"]:
             fields["content_hash"] = identification.partial_hash(path)
 
@@ -345,23 +413,41 @@ class Scanner:
             if thumb:
                 fields["thumb_name"] = thumb.name
 
-        self.catalog.upsert_photo(library.id, str(path), **fields)
-
-    def _has_manual_geo(self, photo_id: Optional[int]) -> bool:
-        if photo_id is None:
-            return False
-        row = self.catalog.db.query_one(
-            "SELECT geo_source FROM photos WHERE id = ?", (photo_id,)
+        saved_id = self.catalog.upsert_photo(
+            library.id,
+            str(path),
+            photo_id=photo_id,
+            lookup_existing=False,
+            **fields,
         )
-        return row is not None and row["geo_source"] == "manual"
+        self._remember_photo_row(
+            rows_by_path, rows_by_id, row, saved_id, path, fields
+        )
 
-    def _read_metadata(self, path: Path) -> dict:
-        """Extract metadata, never letting a bad file abort the scan."""
-        try:
-            return metadata.extract(path).non_empty()
-        except Exception as exc:  # pragma: no cover - defensive
-            log.debug("Metadata extraction failed for %s: %s", path, exc)
+    @staticmethod
+    def _remember_photo_row(rows_by_path, rows_by_id, row, photo_id, path, fields) -> None:
+        updated = dict(row) if row is not None else {}
+        updated.update({"id": photo_id, "path": str(path), "is_missing": 0})
+        updated.update(fields)
+        rows_by_path[str(path)] = updated
+        rows_by_id[photo_id] = updated
+
+    def _read_metadata_batch(self, paths: list[Path]) -> dict[str, dict]:
+        if not paths:
             return {}
+        try:
+            extracted = metadata.extract_many(paths)
+        except Exception as exc:  # pragma: no cover - defensive
+            log.debug("Batch metadata extraction failed: %s", exc)
+            return {}
+        result = {}
+        for path in paths:
+            try:
+                result[str(path)] = extracted[str(path)].non_empty()
+            except Exception as exc:  # pragma: no cover - defensive
+                log.debug("Metadata extraction failed for %s: %s", path, exc)
+                result[str(path)] = {}
+        return result
 
     def _maybe_relocate(
         self, library: Library, path: Path, size: int, result: ScanResult,

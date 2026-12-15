@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -35,6 +35,8 @@ from .theme import theme_manager
 class TagAssignDialog(QDialog):
     """Pick tags (grouped by category) to apply to a single photo."""
 
+    tag_created = pyqtSignal(object)
+
     def __init__(self, catalog: Catalog, photo: Photo, parent=None):
         super().__init__(parent)
         self.catalog = catalog
@@ -43,6 +45,7 @@ class TagAssignDialog(QDialog):
         self.resize(440, 560)
 
         self._checked: set[int] = {t.id for t in catalog.get_photo_tags(photo.id)}
+        self._initial_checked = set(self._checked)
         self._checks: dict[int, QCheckBox] = {}
         self._entries: list[tuple[QGroupBox, list[tuple[QCheckBox, str]]]] = []
 
@@ -177,19 +180,29 @@ class TagAssignDialog(QDialog):
             return
 
         tag = self.catalog.create_tag(name.strip(), category.id)
+        self.tag_created.emit(tag)
         self._rebuild(preserve=self._selected_ids() | {tag.id})
 
+    @property
+    def changed_tag_ids(self) -> set[int]:
+        return self._initial_checked ^ self._selected_ids()
+
     def accept(self) -> None:
-        self.catalog.set_photo_tags(self.photo.id, self._selected_ids())
+        if self.changed_tag_ids:
+            self.catalog.set_photo_tags(self.photo.id, self._selected_ids())
         super().accept()
 
 
 class TagManagerDialog(QDialog):
     """Create / rename / delete categories and tags."""
 
+    tag_created = pyqtSignal(object)
+    tag_deleted = pyqtSignal(object)
+
     def __init__(self, catalog: Catalog, parent=None):
         super().__init__(parent)
         self.catalog = catalog
+        self.needs_full_reload = False
         self.setWindowTitle("Менеджер тегов")
         self.resize(500, 600)
 
@@ -287,6 +300,7 @@ class TagManagerDialog(QDialog):
         name, ok = QInputDialog.getText(self, "Новая категория", "Название:")
         if ok and name.strip():
             self.catalog.create_category(name.strip())
+            self.needs_full_reload = True
             self.reload()
 
     def _add_tag(self) -> None:
@@ -313,6 +327,7 @@ class TagManagerDialog(QDialog):
         name, ok = QInputDialog.getText(self, "Новый тег", "Название:")
         if ok and name.strip():
             tag = self.catalog.create_tag(name.strip(), category_id)
+            self.tag_created.emit(tag)
             self.reload()
             self._select(("tag", tag.id))
 
@@ -331,6 +346,7 @@ class TagManagerDialog(QDialog):
             self.catalog.rename_tag(obj_id, name.strip())
         else:
             self.catalog.rename_category(obj_id, name.strip())
+        self.needs_full_reload = True
         self.reload()
 
     def _delete(self) -> None:
@@ -354,9 +370,13 @@ class TagManagerDialog(QDialog):
         if confirm != QMessageBox.StandardButton.Yes:
             return
         if kind == "tag":
+            tag = self.catalog.get_tag(obj_id)
+            tag.photo_count = len(self.catalog.photo_ids_for_tag(obj_id))
             self.catalog.delete_tag(obj_id)
+            self.tag_deleted.emit(tag)
         else:
             self.catalog.delete_category(obj_id)
+            self.needs_full_reload = True
         self.reload()
 
     # -- helpers -----------------------------------------------------------

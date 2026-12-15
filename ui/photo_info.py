@@ -192,8 +192,9 @@ class FlowLayout(QLayout):
 class PhotoInfo(QWidget):
     """Right-hand panel showing details of the current photo."""
 
-    tags_changed = pyqtSignal()
-    vehicles_changed = pyqtSignal()
+    tags_changed = pyqtSignal(object)
+    tag_created = pyqtSignal(object)
+    vehicles_changed = pyqtSignal(object)
     open_requested = pyqtSignal(int)
     explorer_requested = pyqtSignal(int)
     #: (photo id, editor key) — open the file in an external editor.
@@ -529,7 +530,13 @@ class PhotoInfo(QWidget):
         if photo is None:
             return
         photo.tags = self.catalog.get_photo_tags(photo.id)
+        if self._photo is not None and self._photo.id == photo.id:
+            self._photo.tags = list(photo.tags)
         self._fill_tags(photo.tags)
+
+    def refresh_vehicles(self) -> None:
+        if self._photo is not None:
+            self._fill_vehicles()
 
     # -- layout events -----------------------------------------------------
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
@@ -867,15 +874,16 @@ class PhotoInfo(QWidget):
             return
         dialog = VehicleAssignDialog(self.catalog, self._photo, self)
         if dialog.exec():
+            changed_ids = dialog.changed_vehicle_ids
             self._fill_vehicles()
-            self.vehicles_changed.emit()
+            self.vehicles_changed.emit(changed_ids)
 
     def _on_remove_vehicle(self, vehicle: Vehicle) -> None:
         if self._photo is None:
             return
         self.catalog.remove_vehicle_from_photo(self._photo.id, vehicle.id)
         self._fill_vehicles()
-        self.vehicles_changed.emit()
+        self.vehicles_changed.emit({vehicle.id})
 
     # -- geotag ------------------------------------------------------------
     def _geo_coordinates(self) -> Optional[tuple[float, float]]:
@@ -1057,16 +1065,17 @@ class PhotoInfo(QWidget):
         if self._photo is None:
             return
         dialog = TagAssignDialog(self.catalog, self._photo, self)
+        dialog.tag_created.connect(self.tag_created)
         if dialog.exec():
             self.refresh_tags()
-            self.tags_changed.emit()
+            self.tags_changed.emit(dialog.changed_tag_ids)
 
     def _on_remove_tag(self, tag: Tag) -> None:
         if self._photo is None:
             return
         self.catalog.remove_tag_from_photo(self._photo.id, tag.id)
         self.refresh_tags()
-        self.tags_changed.emit()
+        self.tags_changed.emit({tag.id})
 
     def _on_preview_clicked(self) -> None:
         if self._photo is not None:

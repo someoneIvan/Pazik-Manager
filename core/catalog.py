@@ -68,6 +68,7 @@ class PhotoQuery:
 class Catalog:
     def __init__(self, db_path: str | Path | None = None):
         self.db = Database(db_path or paths.database_path())
+        self._photo_columns: set[str] | None = None
 
     def close(self) -> None:
         self.db.close()
@@ -210,41 +211,44 @@ class Catalog:
         self.db.commit()
 
     # -- photos ------------------------------------------------------------
-    def upsert_photo(self, library_id: int, path: str, **fields) -> int:
-        """Insert or update a photo row keyed by ``(library_id, path)``.
-
-        Returns the photo id.  Only the supplied *fields* are written on update,
-        so a rescan that only re-checks presence does not clobber metadata.
-        """
+    def upsert_photo(
+        self,
+        library_id: int,
+        path: str,
+        photo_id: int | None = None,
+        lookup_existing: bool = True,
+        **fields,
+    ) -> int:
+        """Insert or update a photo row keyed by ``(library_id, path)``."""
         path = str(path)
         file_name = Path(path).name
         ext = Path(path).suffix.lower().lstrip(".")
 
         if fields:
-            # Field names come from callers (metadata extraction); a typo
-            # would otherwise surface as a raw sqlite error.
-            allowed = {row[1] for row in self.db.query("PRAGMA table_info(photos)")}
-            unknown = set(fields) - allowed
+            if self._photo_columns is None:
+                self._photo_columns = {
+                    row[1] for row in self.db.query("PRAGMA table_info(photos)")
+                }
+            unknown = set(fields) - self._photo_columns
             if unknown:
                 raise ValueError(
                     f"Unknown photo column(s): {', '.join(sorted(unknown))}"
                 )
 
-        existing = self.db.query_one(
-            "SELECT id FROM photos WHERE library_id = ? AND path = ?",
-            (library_id, path),
-        )
-        if existing:
-            photo_id = int(existing["id"])
-            if fields:
-                cols = ", ".join(f"{k} = ?" for k in fields)
-                self.db.execute(
-                    f"UPDATE photos SET {cols} WHERE id = ?",
-                    (*fields.values(), photo_id),
-                )
-            # A path we just saw is, by definition, not missing.
+        if photo_id is None and lookup_existing:
+            existing = self.db.query_one(
+                "SELECT id FROM photos WHERE library_id = ? AND path = ?",
+                (library_id, path),
+            )
+            if existing:
+                photo_id = int(existing["id"])
+
+        if photo_id is not None:
+            fields["is_missing"] = 0
+            cols = ", ".join(f"{k} = ?" for k in fields)
             self.db.execute(
-                "UPDATE photos SET is_missing = 0 WHERE id = ?", (photo_id,)
+                f"UPDATE photos SET {cols} WHERE id = ?",
+                (*fields.values(), photo_id),
             )
             return photo_id
 
@@ -771,6 +775,32 @@ class Catalog:
         return self.get_tag(tag_id)
 
     # -- photo <-> tag -----------------------------------------------------
+    def tag_change_counts(self, tag_ids: Iterable[int]) -> tuple[dict[int, int], int]:
+        ids = sorted(set(tag_ids))
+        queries = []
+        params: list[int] = []
+        if ids:
+            placeholders = ",".join("?" for _ in ids)
+            queries.append(
+                "SELECT t.id AS tag_id, COUNT(pt.photo_id) AS photo_count "
+                "FROM tags t LEFT JOIN photo_tags pt ON pt.tag_id = t.id "
+                f"WHERE t.id IN ({placeholders}) GROUP BY t.id"
+            )
+            params.extend(ids)
+        queries.append(
+            "SELECT 0 AS tag_id, COUNT(*) AS photo_count FROM photos p "
+            "WHERE NOT EXISTS (SELECT 1 FROM photo_tags pt WHERE pt.photo_id = p.id)"
+        )
+        rows = self.db.query(" UNION ALL ".join(queries), tuple(params))
+        counts = {tag_id: 0 for tag_id in ids}
+        untagged = 0
+        for row in rows:
+            if row["tag_id"] == 0:
+                untagged = int(row["photo_count"])
+            else:
+                counts[int(row["tag_id"])] = int(row["photo_count"])
+        return counts, untagged
+
     def get_photo_tags(self, photo_id: int) -> list[Tag]:
         rows = self.db.query(
             "SELECT t.* FROM tags t "
@@ -1150,6 +1180,20 @@ class Catalog:
             (photo_id,),
         )
         return [_row_to_vehicle(r) for r in rows]
+
+    def vehicle_photo_counts(self, vehicle_ids: Iterable[int]) -> dict[int, int]:
+        ids = sorted(set(vehicle_ids))
+        counts = {vehicle_id: 0 for vehicle_id in ids}
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            placeholders = ", ".join("?" for _ in chunk)
+            rows = self.db.query(
+                "SELECT vehicle_id, COUNT(*) AS c FROM vehicle_photos "
+                f"WHERE vehicle_id IN ({placeholders}) GROUP BY vehicle_id",
+                tuple(chunk),
+            )
+            counts.update({int(r["vehicle_id"]): int(r["c"]) for r in rows})
+        return counts
 
     def photos_for_vehicle(self, vehicle_id: int) -> list[Photo]:
         rows = self.db.query(

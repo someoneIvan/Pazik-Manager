@@ -258,6 +258,18 @@ def test_set_photo_vehicles_replaces_links(catalog: Catalog, tmp_path):
     assert catalog.get_photo_vehicles(pid) == []
 
 
+def test_vehicle_photo_counts_include_zero_and_only_requested(catalog: Catalog, tmp_path):
+    tram = catalog.create_vehicle("1001")
+    bus = catalog.create_vehicle("2002")
+    unused = catalog.create_vehicle("3003")
+    pid = _photo(catalog, tmp_path, "a.jpg")
+    catalog.add_vehicle_to_photo(pid, tram.id)
+
+    assert catalog.vehicle_photo_counts([tram.id, bus.id]) == {tram.id: 1, bus.id: 0}
+    assert catalog.vehicle_photo_counts([]) == {}
+    assert unused.id not in catalog.vehicle_photo_counts([tram.id])
+
+
 def test_photos_for_vehicle_and_query_filter(catalog: Catalog, tmp_path):
     vehicle = catalog.create_vehicle("1234")
     other = catalog.create_vehicle("5678")

@@ -46,6 +46,7 @@ KIND_VEHICLES_ROOT = "vehicles_root"
 # Internal roles used by the delegate / expand-state tracking.
 SECTION_ROLE = Qt.ItemDataRole.UserRole + 1
 CATEGORY_ROLE = Qt.ItemDataRole.UserRole + 2
+HINT_ROLE = Qt.ItemDataRole.UserRole + 3
 
 
 class _SidebarItemDelegate(QStyledItemDelegate):
@@ -172,6 +173,13 @@ class Sidebar(GlassSurface):
         self._collapsed_categories: set[int] = set()
         self._rebuilding = False
         self._selected_payload: Optional[tuple] = None
+        self._vehicle_items: dict[int, QTreeWidgetItem] = {}
+        self._tag_items: dict[int, QTreeWidgetItem] = {}
+        self._category_items: dict[int, QTreeWidgetItem] = {}
+        self._vehicle_groups: dict[str, QTreeWidgetItem] = {}
+        self._quick_items: dict[str, QTreeWidgetItem] = {}
+        self._tag_root: Optional[QTreeWidgetItem] = None
+        self._vehicle_root: Optional[QTreeWidgetItem] = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(10, 10, 10, 10)
@@ -289,9 +297,15 @@ class Sidebar(GlassSurface):
         searching = bool(needle)
         counts = self.catalog.navigation_counts()
         collapsed = set(self._collapsed_categories)
-        category_items: list[tuple[int, QTreeWidgetItem]] = []
 
         self._rebuilding = True
+        self._vehicle_items.clear()
+        self._tag_items.clear()
+        self._category_items.clear()
+        self._vehicle_groups.clear()
+        self._quick_items.clear()
+        self._tag_root = None
+        self._vehicle_root = None
         self.tree.setUpdatesEnabled(False)
         try:
             self.tree.clear()
@@ -326,7 +340,7 @@ class Sidebar(GlassSurface):
                     "Файлы, которых нет на диске",
                 ),
             ):
-                self._item(
+                self._quick_items[key] = self._item(
                     self.tree,
                     label,
                     icon=icon,
@@ -389,13 +403,14 @@ class Sidebar(GlassSurface):
             if tag_groups:
                 total_visible = sum(len(tags) for _, tags, _ in tag_groups)
                 tag_root = self._section_item("Теги", total_visible)
+                self._tag_root = tag_root
                 for category, tags, total_tags in tag_groups:
                     cat_item = self._category_item(
                         category, tag_root, len(tags), total_tags
                     )
-                    category_items.append((category.id, cat_item))
+                    self._category_items[category.id] = cat_item
                     for tag in tags:
-                        self._item(
+                        self._tag_items[tag.id] = self._item(
                             cat_item,
                             tag.name,
                             payload=(KIND_TAG, tag.id),
@@ -404,6 +419,7 @@ class Sidebar(GlassSurface):
                         )
             elif not searching:
                 tag_root = self._section_item("Теги", 0)
+                self._tag_root = tag_root
                 self._hint_item(
                     tag_root,
                     "Нет тегов",
@@ -415,6 +431,7 @@ class Sidebar(GlassSurface):
             vehicles = self.catalog.list_vehicles(text=needle or None)
             if vehicles:
                 vehicle_root = self._section_item("Техника", len(vehicles))
+                self._vehicle_root = vehicle_root
                 vehicle_root.setData(
                     0, Qt.ItemDataRole.UserRole, (KIND_VEHICLES_ROOT, 0)
                 )
@@ -424,6 +441,7 @@ class Sidebar(GlassSurface):
                     groups.setdefault(key, []).append(vehicle)
                 for key in sorted(groups):
                     group_item = self._item(vehicle_root, key)
+                    self._vehicle_groups[key] = group_item
                     group_item.setFlags(
                         group_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
                     )
@@ -432,15 +450,17 @@ class Sidebar(GlassSurface):
                         label = f"№ {vehicle.fleet_number}"
                         if vehicle.model_name:
                             label += f" · {vehicle.model_name}"
-                        self._item(
+                        item = self._item(
                             group_item,
                             label,
                             payload=(KIND_VEHICLE, vehicle.id),
                             count=vehicle.photo_count,
                             tooltip=f"{key} · {vehicle.photo_count} фото",
                         )
+                        self._vehicle_items[vehicle.id] = item
             elif not searching:
                 vehicle_root = self._section_item("Техника", 0)
+                self._vehicle_root = vehicle_root
                 vehicle_root.setData(
                     0, Qt.ItemDataRole.UserRole, (KIND_VEHICLES_ROOT, 0)
                 )
@@ -459,7 +479,7 @@ class Sidebar(GlassSurface):
 
             self.tree.expandAll()
             if not searching:
-                for category_id, item in category_items:
+                for category_id, item in self._category_items.items():
                     if category_id in collapsed:
                         self.tree.collapseItem(item)
             self.tree.setColumnWidth(1, 38)
@@ -469,6 +489,270 @@ class Sidebar(GlassSurface):
 
         if prev is not None:
             self._restore_selection(prev, emit=False)
+
+    def update_vehicle_counts(self, vehicle_ids) -> set[int]:
+        ids = set(vehicle_ids)
+        counts = self.catalog.vehicle_photo_counts(ids)
+        for vehicle_id, count in counts.items():
+            item = self._vehicle_items.get(vehicle_id)
+            if item is None:
+                continue
+            item.setText(1, str(count))
+            parent = item.parent()
+            group = parent.text(0) if parent is not None else ""
+            tooltip = f"{group} · {count} фото"
+            item.setToolTip(0, tooltip)
+            item.setToolTip(1, tooltip)
+        return ids - self._vehicle_items.keys()
+
+    def update_tag_counts(self, tag_ids) -> None:
+        counts, untagged = self.catalog.tag_change_counts(tag_ids)
+        for tag_id, count in counts.items():
+            item = self._tag_items.get(tag_id)
+            if item is None:
+                continue
+            item.setText(1, str(count))
+            parent = item.parent()
+            category = parent.text(0) if parent is not None else ""
+            tooltip = f"{category} · {count} фото"
+            item.setToolTip(0, tooltip)
+            item.setToolTip(1, tooltip)
+        untagged_item = self._quick_items.get("untagged")
+        if untagged_item is not None:
+            untagged_item.setText(1, str(untagged))
+
+    def upsert_tag(self, tag) -> None:
+        needle = self._search_text.casefold()
+        category = next(
+            (c for c in self.catalog.list_categories() if c.id == tag.category_id),
+            None,
+        )
+        if category is None:
+            return
+        if (
+            needle
+            and needle not in tag.name.casefold()
+            and needle not in category.name.casefold()
+        ):
+            return
+
+        previous = self.tree.blockSignals(True)
+        self.tree.setUpdatesEnabled(False)
+        self._rebuilding = True
+        try:
+            root = self._ensure_tag_root()
+            category_item = self._category_items.get(category.id)
+            if category_item is None:
+                category_item = self._category_item(category, root, 0, 0)
+                self._category_items[category.id] = category_item
+                self._sort_categories(root)
+            item = self._tag_items.get(tag.id)
+            if item is None:
+                item = self._item(
+                    category_item,
+                    tag.name,
+                    payload=(KIND_TAG, tag.id),
+                    count=tag.photo_count,
+                )
+            elif item.parent() is not category_item:
+                old_parent = item.parent()
+                if old_parent is not None:
+                    old_parent.removeChild(item)
+                category_item.addChild(item)
+            item.setText(0, tag.name)
+            item.setData(0, Qt.ItemDataRole.UserRole, (KIND_TAG, tag.id))
+            item.setText(1, str(tag.photo_count))
+            item.setTextAlignment(
+                1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            self._tag_items[tag.id] = item
+            self._sort_child_text(category_item, item)
+            self._refresh_tag_structure()
+            self.tree.expandItem(root)
+            category_item.setExpanded(category.id not in self._collapsed_categories)
+        finally:
+            self._rebuilding = False
+            self.tree.setUpdatesEnabled(True)
+            self.tree.blockSignals(previous)
+
+    def remove_tag(self, tag) -> None:
+        previous = self.tree.blockSignals(True)
+        self.tree.setUpdatesEnabled(False)
+        self._rebuilding = True
+        try:
+            item = self._tag_items.pop(tag.id, None)
+            if item is not None:
+                parent = item.parent()
+                if parent is not None:
+                    parent.removeChild(item)
+            self._refresh_tag_structure()
+            self.update_tag_counts(())
+        finally:
+            self._rebuilding = False
+            self.tree.setUpdatesEnabled(True)
+            self.tree.blockSignals(previous)
+
+    def upsert_vehicle(self, vehicle) -> None:
+        if self._search_text:
+            matches = {
+                v.id for v in self.catalog.list_vehicles(text=self._search_text)
+            }
+            if vehicle.id not in matches:
+                return
+
+        previous = self.tree.blockSignals(True)
+        self.tree.setUpdatesEnabled(False)
+        self._rebuilding = True
+        try:
+            root = self._ensure_vehicle_root()
+            key = vehicle.depot_name or vehicle.city or "Без парка"
+            group = self._vehicle_groups.get(key)
+            if group is None:
+                group = self._item(root, key)
+                group.setFlags(group.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+                group.setForeground(0, QColor(theme_manager().palette.text_secondary))
+                self._vehicle_groups[key] = group
+                self._sort_child_text(root, group)
+
+            item = self._vehicle_items.get(vehicle.id)
+            if item is None:
+                item = self._item(
+                    group,
+                    "",
+                    payload=(KIND_VEHICLE, vehicle.id),
+                    count=vehicle.photo_count,
+                )
+            elif item.parent() is not group:
+                old_parent = item.parent()
+                if old_parent is not None:
+                    old_parent.removeChild(item)
+                group.addChild(item)
+            label = f"№ {vehicle.fleet_number}"
+            if vehicle.model_name:
+                label += f" · {vehicle.model_name}"
+            item.setText(0, label)
+            item.setData(0, Qt.ItemDataRole.UserRole, (KIND_VEHICLE, vehicle.id))
+            item.setText(1, str(vehicle.photo_count))
+            item.setTextAlignment(
+                1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            tooltip = f"{key} · {vehicle.photo_count} фото"
+            item.setToolTip(0, tooltip)
+            item.setToolTip(1, tooltip)
+            self._vehicle_items[vehicle.id] = item
+            self._sort_child_text(group, item)
+            self._refresh_vehicle_structure()
+            self.tree.expandItem(root)
+            self.tree.expandItem(group)
+        finally:
+            self._rebuilding = False
+            self.tree.setUpdatesEnabled(True)
+            self.tree.blockSignals(previous)
+
+    def _ensure_tag_root(self) -> QTreeWidgetItem:
+        if self._tag_root is None:
+            self._tag_root = self._section_item("Теги", 0)
+            if self._vehicle_root is not None:
+                index = self.tree.indexOfTopLevelItem(self._vehicle_root)
+                item = self.tree.takeTopLevelItem(
+                    self.tree.indexOfTopLevelItem(self._tag_root)
+                )
+                self.tree.insertTopLevelItem(index, item)
+        self._remove_hint_items(self._tag_root)
+        return self._tag_root
+
+    def _ensure_vehicle_root(self) -> QTreeWidgetItem:
+        if self._vehicle_root is None:
+            self._vehicle_root = self._section_item("Техника", 0)
+            self._vehicle_root.setData(
+                0, Qt.ItemDataRole.UserRole, (KIND_VEHICLES_ROOT, 0)
+            )
+        self._remove_hint_items(self._vehicle_root)
+        return self._vehicle_root
+
+    def _refresh_tag_structure(self) -> None:
+        categories = {c.id: c for c in self.catalog.list_categories()}
+        for category_id, item in list(self._category_items.items()):
+            children = [
+                item.child(i)
+                for i in range(item.childCount())
+                if item.child(i).data(0, CATEGORY_ROLE) is None
+                and item.child(i).data(0, Qt.ItemDataRole.UserRole) is not None
+            ]
+            if not children:
+                self._category_items.pop(category_id, None)
+                self._collapsed_categories.discard(category_id)
+                parent = item.parent()
+                if parent is not None:
+                    parent.removeChild(item)
+                continue
+            category = categories.get(category_id)
+            total = (
+                len(self.catalog.list_tags(category_id))
+                if self._search_text
+                else len(children)
+            )
+            item.setText(1, str(len(children)))
+            if category is not None:
+                item.setToolTip(0, f"{category.name} · {total} тегов")
+        if self._tag_root is not None:
+            self._tag_root.setText(1, str(len(self._tag_items)))
+            if not self._tag_items and not self._search_text:
+                self._remove_hint_items(self._tag_root)
+                self._hint_item(
+                    self._tag_root,
+                    "Нет тегов",
+                    "Создайте первый тег в менеджере тегов",
+                )
+
+    def _refresh_vehicle_structure(self) -> None:
+        for key, group in list(self._vehicle_groups.items()):
+            if group.childCount():
+                continue
+            self._vehicle_groups.pop(key, None)
+            parent = group.parent()
+            if parent is not None:
+                parent.removeChild(group)
+        if self._vehicle_root is not None:
+            self._vehicle_root.setText(1, str(len(self._vehicle_items)))
+            if not self._vehicle_items and not self._search_text:
+                self._remove_hint_items(self._vehicle_root)
+                self._hint_item(
+                    self._vehicle_root,
+                    "Нет карточек",
+                    "ПКМ → «Новая карточка…» или привяжите технику к фото",
+                )
+
+    def _sort_categories(self, root: QTreeWidgetItem) -> None:
+        order = {
+            category.id: index
+            for index, category in enumerate(self.catalog.list_categories())
+        }
+        items = [
+            self._category_items[key]
+            for key in sorted(order)
+            if key in self._category_items
+        ]
+        for index, item in enumerate(items):
+            root.removeChild(item)
+            root.insertChild(index, item)
+
+    @staticmethod
+    def _sort_child_text(parent: QTreeWidgetItem, item: QTreeWidgetItem) -> None:
+        parent.removeChild(item)
+        index = parent.childCount()
+        for i in range(parent.childCount()):
+            if item.text(0).casefold() < parent.child(i).text(0).casefold():
+                index = i
+                break
+        parent.insertChild(index, item)
+
+    @staticmethod
+    def _remove_hint_items(parent: QTreeWidgetItem) -> None:
+        for i in range(parent.childCount() - 1, -1, -1):
+            item = parent.child(i)
+            if item.data(0, HINT_ROLE):
+                parent.removeChild(item)
 
     def _item(
         self,
@@ -560,6 +844,7 @@ class Sidebar(GlassSurface):
     ) -> QTreeWidgetItem:
         pal = theme_manager().palette
         item = QTreeWidgetItem(parent, [text, ""])
+        item.setData(0, HINT_ROLE, True)
         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
         font = QFont(self.font())
         font.setPixelSize(12)
