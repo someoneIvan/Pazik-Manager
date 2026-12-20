@@ -37,3 +37,6 @@ tests/__init__.py
 ui/__init__.py
 
 /other
+
+# Личная папка пользователя — доступ агентов запрещён (opencode.jsonc, AGENTS.md)
+/personal

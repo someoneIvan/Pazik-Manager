@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // personal/ — личная папка пользователя, агентам доступ запрещён.
+  "permissions": [
+    // Чтение (включая листинг папки) запрещено
+    { "action": "read", "resource": "personal", "effect": "deny" },
+    { "action": "read", "resource": "personal/*", "effect": "deny" },
+    // Создание, изменение, удаление, переименование запрещены
+    { "action": "edit", "resource": "personal", "effect": "deny" },
+    { "action": "edit", "resource": "personal/*", "effect": "deny" },
+    // Поиск файлов внутри запрещён
+    { "action": "glob", "resource": "personal", "effect": "deny" },
+    { "action": "glob", "resource": "personal/*", "effect": "deny" },
+    { "action": "glob", "resource": "personal/**", "effect": "deny" },
+    // Shell-команды, упоминающие папку, не выполняются
+    { "action": "shell", "resource": "*personal*", "effect": "deny" },
+    { "action": "shell", "resource": "*Personal*", "effect": "deny" },
+    // Файлы защиты можно менять только с одобрения пользователя
+    { "action": "edit", "resource": "opencode.jsonc", "effect": "ask" },
+    { "action": "edit", "resource": "AGENTS.md", "effect": "ask" },
+    { "action": "edit", "resource": ".gitignore", "effect": "ask" }
+  ]
+}
