@@ -454,6 +454,12 @@ QFrame#WishCard:hover {{
     border-color: {palette.border};
 }}
 
+QFrame#WishCard:focus-visible {{
+    outline: none;
+    border: 2px solid {palette.accent};
+    border-radius: {RADIUS_CARD}px;
+}}
+
 QFrame#WishCard[done="true"] {{
     border-color: {wish_done_border};
 }}
@@ -1193,6 +1199,36 @@ QCheckBox#VehicleChoice {{
     padding: 4px 2px;
 }}
 
+QCheckBox#VehicleWanted {{
+    color: {palette.text_strong};
+    font-weight: 600;
+    font-size: {FONT_PX_BASE}px;
+    spacing: 10px;
+}}
+
+QCheckBox#VehicleWanted::indicator {{
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    border: 2px solid {palette.border_strong};
+    background-color: {palette.input_bg};
+}}
+
+QCheckBox#VehicleWanted::indicator:hover {{
+    border-color: {palette.accent};
+}}
+
+QCheckBox#VehicleWanted::indicator:checked {{
+    background-color: {palette.accent};
+    border-color: {palette.accent};
+    image: url("{check_svg}");
+}}
+
+QCheckBox#VehicleWanted::indicator:checked:hover {{
+    background-color: {palette.accent_hover};
+    border-color: {palette.accent_hover};
+}}
+
 QCheckBox#FilterToggle {{
     spacing: 5px;
     color: {palette.muted};
@@ -1350,14 +1386,14 @@ QLabel#DialogTitle {{
 }}
 
 QLabel#WishlistTitle {{
-    font-size: 22px;
+    font-size: {FONT_PX_2XL}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
 
 QLabel#WishStatValue {{
     background: transparent;
-    font-size: 24px;
+    font-size: {FONT_PX_2XL}px;
     font-weight: 600;
     color: {palette.text_strong};
 }}
@@ -1379,7 +1415,7 @@ QLabel#WishStatCaption {{
 
 QLabel#WishNumber {{
     color: {palette.text_strong};
-    font-size: 18px;
+    font-size: {FONT_PX_2XL}px;
     font-weight: 600;
 }}
 
@@ -1420,9 +1456,17 @@ QLabel#WishStatus[state="done"] {{
     color: {palette.success};
 }}
 
+QLabel#TypeBadge {{
+    background-color: {palette.accent};
+    color: {palette.accent_text};
+    border-radius: 12px;
+    font-size: {FONT_PX_XS}px;
+    font-weight: 600;
+}}
+
 QLabel#WishEmptyTitle {{
     color: {palette.text_strong};
-    font-size: 17px;
+    font-size: {FONT_PX_XL}px;
     font-weight: 600;
 }}
 

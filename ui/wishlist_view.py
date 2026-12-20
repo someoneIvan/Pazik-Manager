@@ -24,6 +24,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+# QLineEdit.ActionPosition переиспользуется для выравнивания иконок в кнопках карточек.
+
 from core.catalog import Catalog
 from core.models import VEHICLE_TYPE_LABELS, Vehicle
 
@@ -101,6 +103,7 @@ class _WishCard(QFrame):
         self.vehicle = vehicle
         self.setObjectName("WishCard")
         self.setProperty("done", "true" if vehicle.is_photographed else "false")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setMinimumHeight(178)
 
@@ -110,6 +113,17 @@ class _WishCard(QFrame):
 
         top = QHBoxLayout()
         top.setSpacing(8)
+
+        type_badge = QLabel()
+        type_badge.setFixedSize(24, 24)
+        type_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        type_badge.setObjectName("TypeBadge")
+        vtype = vehicle.vehicle_type or "other"
+        type_label_ru = VEHICLE_TYPE_LABELS.get(vtype, "Другой")
+        type_badge.setText(type_label_ru[0].upper())
+        type_badge.setToolTip(type_label_ru)
+        top.addWidget(type_badge)
+
         number = QLabel(f"№ {vehicle.fleet_number}")
         number.setObjectName("WishNumber")
         number.setToolTip(f"Бортовой номер: {vehicle.fleet_number}")
@@ -162,6 +176,8 @@ class _WishCard(QFrame):
         edit_btn.setObjectName("Compact")
         edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         edit_btn.setToolTip("Открыть карточку техники: модель, парк, номера, заметки")
+        edit_btn.setIcon(icons.edit_icon(theme_manager().palette.muted))
+        edit_btn.setIconSize(QSize(14, 14))
         edit_btn.clicked.connect(lambda: edit_requested(vehicle.id))
         actions.addWidget(edit_btn)
         if vehicle.is_photographed:
@@ -169,6 +185,8 @@ class _WishCard(QFrame):
             photos_btn.setObjectName("WishLink")
             photos_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             photos_btn.setToolTip("Показать фотографии этой единицы техники")
+            photos_btn.setIcon(icons.open_photo_icon(theme_manager().palette.muted))
+            photos_btn.setIconSize(QSize(14, 14))
             photos_btn.clicked.connect(lambda: photos_requested(vehicle.id))
             actions.addWidget(photos_btn)
         actions.addStretch(1)
@@ -178,6 +196,8 @@ class _WishCard(QFrame):
         remove_btn.setToolTip(
             "Убрать из списка желаемого. Карточка, история и фотографии сохранятся."
         )
+        remove_btn.setIcon(icons.trash_icon(theme_manager().palette.muted))
+        remove_btn.setIconSize(QSize(14, 14))
         remove_btn.clicked.connect(lambda: remove_requested(vehicle))
         actions.addWidget(remove_btn)
         root.addLayout(actions)

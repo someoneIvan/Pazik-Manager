@@ -228,6 +228,7 @@ class VehicleCardDialog(_ThemedDialog):
         main_layout.addLayout(form)
 
         self.wanted = QCheckBox("Хочу сфотографировать")
+        self.wanted.setObjectName("VehicleWanted")
         self.wanted.setChecked(vehicle.is_wanted if vehicle is not None else wanted)
         self.wanted.setToolTip(
             "Добавить эту карточку в личный список целей для съёмки"
@@ -750,10 +751,14 @@ class VehicleAssignDialog(_ThemedDialog):
             groups.setdefault(key, []).append(vehicle)
 
         for key in sorted(groups):
-            box = QGroupBox(f"{key}  ·  {len(groups[key])}")
+            box = QFrame()
+            box.setObjectName("DialogCard")
             inner = QVBoxLayout(box)
-            inner.setContentsMargins(8, 12, 8, 8)
+            inner.setContentsMargins(12, 10, 12, 10)
             inner.setSpacing(6)
+            header = QLabel(f"{key}  ·  {len(groups[key])}")
+            header.setObjectName("SectionTitle")
+            inner.addWidget(header)
             entries: list[tuple[QCheckBox, str]] = []
             for vehicle in groups[key]:
                 checkbox = QCheckBox(vehicle_label(vehicle))
