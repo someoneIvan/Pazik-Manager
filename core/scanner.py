@@ -310,7 +310,7 @@ class Scanner:
                 make_thumbnails
                 and row["thumb_name"] is not None
                 and row["thumb_name"]
-                != f"{thumbnail.cache_name(path, size, mtime)}.jpg"
+                != f"{thumbnail.cache_name(path, size, mtime, row['orientation'] if row else None)}.jpg"
             )
             if (
                 not changed
@@ -386,7 +386,9 @@ class Scanner:
         if photo_id is None:
             fields["content_hash"] = identification.partial_hash(path)
             if make_thumbnails:
-                thumb = thumbnail.get_thumbnail(path, size, mtime)
+                thumb = thumbnail.get_thumbnail(
+                    path, size, mtime, orientation=fields.get("orientation")
+                )
                 if thumb:
                     fields["thumb_name"] = thumb.name
             saved_id = self.catalog.upsert_photo(
@@ -408,7 +410,11 @@ class Scanner:
             or not (row and row["thumb_name"])
         ):
             thumb = thumbnail.get_thumbnail(
-                path, size, mtime, force=regenerate_thumbnails or changed
+                path,
+                size,
+                mtime,
+                force=regenerate_thumbnails or changed,
+                orientation=fields.get("orientation"),
             )
             if thumb:
                 fields["thumb_name"] = thumb.name

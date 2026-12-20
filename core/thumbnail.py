@@ -55,21 +55,31 @@ JPEG_QUALITY = 85
 # ---------------------------------------------------------------------------
 
 
-def cache_name(path: str | Path, size: Optional[int], mtime: Optional[float]) -> str:
+def cache_name(
+    path: str | Path,
+    size: Optional[int],
+    mtime: Optional[float],
+    orientation: Optional[int] = None,
+) -> str:
     """Deterministic cache file name (without extension) for a photo.
 
     Includes :data:`CACHE_VERSION` so a change in the rendering (e.g. the move
-    to 4:3 canvases) invalidates every previously cached thumbnail.
+    to 4:3 canvases) invalidates every previously cached thumbnail.  *Orientation*
+    is part of the key because the same RAW file with a different EXIF
+    orientation must produce a different (correctly rotated) thumbnail.
     """
-    key = f"{CACHE_VERSION}|{Path(path).resolve()}|{size}|{mtime}"
+    key = f"{CACHE_VERSION}|{Path(path).resolve()}|{size}|{mtime}|{orientation}"
     return hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()
 
 
 def thumbnail_path(
-    path: str | Path, size: Optional[int], mtime: Optional[float]
+    path: str | Path,
+    size: Optional[int],
+    mtime: Optional[float],
+    orientation: Optional[int] = None,
 ) -> Path:
     """Return where the thumbnail for *path* is (or would be) stored."""
-    return paths.thumbnail_cache_dir() / f"{cache_name(path, size, mtime)}.jpg"
+    return paths.thumbnail_cache_dir() / f"{cache_name(path, size, mtime, orientation)}.jpg"
 
 
 # ---------------------------------------------------------------------------
@@ -82,14 +92,17 @@ def get_thumbnail(
     size: Optional[int] = None,
     mtime: Optional[float] = None,
     force: bool = False,
+    orientation: Optional[int] = None,
 ) -> Optional[Path]:
     """Return the path to a thumbnail JPEG for *path*, generating if needed.
 
     Returns ``None`` when no thumbnail could be produced.  Existing cache files
-    are reused unless *force* is true.  Failures never raise.
+    are reused unless *force* is true.  Failures never raise.  *Orientation* is
+    the EXIF orientation code (1-8); it is applied to RAW embedded previews
+    which do not carry an Orientation tag of their own.
     """
     src = Path(path)
-    out = thumbnail_path(src, size, mtime)
+    out = thumbnail_path(src, size, mtime, orientation)
 
     if out.is_file() and not force:
         return out
@@ -103,7 +116,7 @@ def get_thumbnail(
         if ext in RASTER_EXTENSIONS:
             image = _load_raster(src)
         else:
-            image = _load_raw_preview(src)
+            image = _load_raw_preview(src, orientation)
 
         if image is None:
             return out if out.is_file() else None
@@ -160,7 +173,26 @@ def _load_raster(src: Path):
         return img.convert("RGB")
 
 
-def _load_raw_preview(src: Path):
+def _apply_orientation(img, orientation: Optional[int]):
+    """Apply EXIF *orientation* to *img* when the image itself carries no tag.
+
+    Embedded RAW previews rarely include an Orientation EXIF tag (it lives in
+    the main RAW metadata), so the rotation recorded for the RAW file must be
+    applied to the preview manually.  ``ImageOps.exif_transpose`` is then used
+    to perform the actual pixel transform once the tag is present.
+    """
+    if orientation is None or orientation == 1:
+        return img
+    try:
+        exif = img.getexif()
+        if 274 not in exif:  # 274 == EXIF Orientation tag
+            exif[274] = orientation
+    except Exception:
+        pass
+    return img
+
+
+def _load_raw_preview(src: Path, orientation: Optional[int] = None):
     """Extract and decode the embedded preview of a RAW file."""
     data = exiftool.read_binary_preview(src)
     if not data:
@@ -169,6 +201,7 @@ def _load_raw_preview(src: Path):
 
     try:
         with Image.open(io.BytesIO(data)) as img:
+            img = _apply_orientation(img, orientation)
             img = ImageOps.exif_transpose(img)
             return img.convert("RGB")
     except Exception as exc:
