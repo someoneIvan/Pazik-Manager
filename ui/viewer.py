@@ -403,6 +403,7 @@ class ImageViewer(QDialog):
             (QKeySequence(Qt.Key.Key_Left), lambda: self.navigate(-1)),
             (QKeySequence(Qt.Key.Key_Right), lambda: self.navigate(1)),
             (QKeySequence(Qt.Key.Key_Escape), self._on_escape),
+            (QKeySequence(Qt.Key.Key_Space), self.reject),
             (QKeySequence(Qt.Key.Key_F11), self._toggle_fullscreen),
             (QKeySequence(Qt.Key.Key_0), self.view.fit_to_window),
             (QKeySequence(Qt.Key.Key_1), self.view.actual_size),
