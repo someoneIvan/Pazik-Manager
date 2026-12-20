@@ -17,6 +17,7 @@ from PyQt6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QPixmapCache,
 )
 from PyQt6.QtWidgets import (
     QListWidget,
@@ -43,6 +44,7 @@ _ICON_CACHE_LIMIT = 3000
 _GROUP_COUNT_ROLE = Qt.ItemDataRole.UserRole + 1
 _MISSING_ROLE = Qt.ItemDataRole.UserRole + 2
 _PORTRAIT_ROLE = Qt.ItemDataRole.UserRole + 3
+_THUMB_PATH_ROLE = Qt.ItemDataRole.UserRole + 4  # путь к кэш-файлу миниатюры (для реальных файлов)
 
 #: Russian month names (nominative → genitive) for date-group headers.
 _MONTHS = (
@@ -231,27 +233,57 @@ class _GalleryItemDelegate(QStyledItemDelegate):
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         if isinstance(icon, QIcon) and not icon.isNull():
             dpr = painter.device().devicePixelRatioF() if painter.device() else 1.0
-            pm = icon.pixmap(
-                QSize(
-                    max(1, round(thumb_rect.width() * dpr)),
-                    max(1, round(thumb_rect.height() * dpr)),
-                )
+            thumb_size = QSize(
+                max(1, round(thumb_rect.width() * dpr)),
+                max(1, round(thumb_rect.height() * dpr)),
             )
-            painter.save()
-            painter.setClipPath(thumb_path)
-            if not pm.isNull():
-                # Draw at the pixmap's own logical size: QIcon.pixmap() keeps
-                # the source proportions, so nothing is ever stretched.
-                target = QRectF(
-                    thumb_rect.left(),
-                    thumb_rect.top(),
-                    pm.width() / dpr,
-                    pm.height() / dpr,
+
+            # Настоящий файл миниатюры рисуем с сохранением пропорций:
+            # масштабируем так, чтобы закрыть всю область thumb_rect, и
+            # обрезаем переполняющие края по центру — как при генерации в
+            # core.thumbnail.  Так ничего не растягивается никогда, даже если
+            # соотношение кэш-файла не совпадает с ячейкой (старые кэши,
+            # несовпадение флага is_portrait и реальности).
+            thumb_path_str = index.data(_THUMB_PATH_ROLE)
+            src = QPixmap()
+            if thumb_path_str:
+                cached = QPixmapCache.find(thumb_path_str)
+                if isinstance(cached, QPixmap) and not cached.isNull():
+                    src = cached
+                else:
+                    src = QPixmap(str(thumb_path_str))
+                    if not src.isNull():
+                        QPixmapCache.insert(thumb_path_str, src)
+            if not src.isNull():
+                scaled = src.scaled(
+                    thumb_size,
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation,
                 )
-                painter.drawPixmap(target, pm, QRectF(pm.rect()))
+                dw = scaled.width() / dpr
+                dh = scaled.height() / dpr
+                x = thumb_rect.left() + (thumb_rect.width() - dw) / 2.0
+                y = thumb_rect.top() + (thumb_rect.height() - dh) / 2.0
+                painter.save()
+                painter.setClipPath(thumb_path)
+                painter.drawPixmap(QRectF(x, y, dw, dh), scaled, QRectF(scaled.rect()))
+                painter.restore()
             else:
-                painter.fillRect(thumb_rect, QColor(pal.placeholder_bg))
-            painter.restore()
+                # Заглушка (уже правильного соотношения сторон) — через QIcon.
+                pm = icon.pixmap(thumb_size)
+                painter.save()
+                painter.setClipPath(thumb_path)
+                if not pm.isNull():
+                    target = QRectF(
+                        thumb_rect.left(),
+                        thumb_rect.top(),
+                        pm.width() / dpr,
+                        pm.height() / dpr,
+                    )
+                    painter.drawPixmap(target, pm, QRectF(pm.rect()))
+                else:
+                    painter.fillRect(thumb_rect, QColor(pal.placeholder_bg))
+                painter.restore()
         else:
             painter.fillPath(thumb_path, QColor(pal.placeholder_bg))
 
@@ -444,6 +476,12 @@ class Gallery(QListWidget):
                     item.setData(Qt.ItemDataRole.UserRole, photo.id)
                     item.setData(_MISSING_ROLE, bool(photo.is_missing))
                     item.setData(_PORTRAIT_ROLE, photo.is_portrait)
+                    item.setData(
+                        _THUMB_PATH_ROLE,
+                        str(paths.thumbnail_cache_dir() / photo.thumb_name)
+                        if photo.thumb_name
+                        else None,
+                    )
                     item.setToolTip(self._tooltip(photo))
                     if photo_hint.width():
                         item.setSizeHint(self._size_hint_for(item))
