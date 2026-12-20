@@ -231,12 +231,14 @@ class VehicleCardDialog(_ThemedDialog):
         self.wanted.setObjectName("VehicleWanted")
         self.wanted.setChecked(vehicle.is_wanted if vehicle is not None else wanted)
         self.wanted.setToolTip(
-            "Добавить эту карточку в личный список целей для съёмки"
+            "Добавить эту карточку в личный список целей для съёмки. "
+            "Можно добавить и уже сфотографированную технику."
         )
         main_layout.addWidget(self.wanted)
         wanted_hint = QLabel(
-            "Та же карточка, что и для фотографий. После привязки снимка "
-            "цель автоматически станет снятой."
+            "Та же карточка, что и для фотографий. Отмечайте сфотографированное "
+            "флажком в списке желаемого — его можно добавить снова, даже если "
+            "фотографии уже есть."
         )
         wanted_hint.setObjectName("MutedSmall")
         wanted_hint.setWordWrap(True)
@@ -768,7 +770,7 @@ class VehicleAssignDialog(_ThemedDialog):
                 if vehicle.is_wanted:
                     tooltip += (
                         "\nВ списке желаемого · снято"
-                        if vehicle.photo_count
+                        if vehicle.is_photographed
                         else "\nВ списке желаемого"
                     )
                 checkbox.setToolTip(tooltip)

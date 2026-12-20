@@ -259,11 +259,19 @@ class Vehicle:
     is_wanted: bool = False
     #: When the card was added to the wishlist (ISO timestamp or ``None``).
     wanted_at: Optional[str] = None
+    #: Manual «done» tick of a wishlist goal (Todo-style checkbox).  It is
+    #: intentionally independent from photo links: the same bus can be
+    #: added again even when it already has photographs.
+    wanted_done: bool = False
+    #: When the wishlist goal was ticked off (ISO timestamp or ``None``).
+    wanted_done_at: Optional[str] = None
+    #: Manual position inside the wishlist (used by drag-and-drop ordering).
+    wanted_order: int = 0
 
     @property
     def is_photographed(self) -> bool:
-        """A wishlist goal is achieved as soon as a photo is linked to it."""
-        return self.photo_count > 0
+        """Whether the wishlist goal is ticked off as photographed."""
+        return self.wanted_done
 
 
 @dataclass

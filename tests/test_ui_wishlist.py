@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6")
 
 from PyQt6.QtCore import Qt  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
 from core.catalog import Catalog  # noqa: E402
 from tests.conftest import make_jpeg  # noqa: E402
@@ -50,11 +50,13 @@ def test_wishlist_view_empty_state_stats_and_add_signal(qapp, populated):
 
     view = WishlistView(catalog)
     assert view.current_filter() == "pending"
+    assert view.current_view_mode() == "grid"
     assert view.visible_vehicle_ids() == []
     assert view.empty_widget.isHidden() is False
     assert view.empty_title.text() == "Список пока пуст"
     assert view.empty_button.text() == "Добавить в список"
     assert view._cards_host.isHidden() is True
+    assert view.progress_label.isHidden() is True
     for button in view._stats.values():
         assert button.value_label.text() == "0"
 
@@ -66,6 +68,7 @@ def test_wishlist_view_empty_state_stats_and_add_signal(qapp, populated):
     first = catalog.create_vehicle("101", wanted=True)
     second = catalog.create_vehicle("202", wanted=True)
     catalog.add_vehicle_to_photo(populated[1][0], second.id)
+    catalog.set_vehicle_wanted_done(second.id, True)
     view.reload()
 
     assert view.visible_vehicle_ids() == [first.id]
@@ -76,6 +79,10 @@ def test_wishlist_view_empty_state_stats_and_add_signal(qapp, populated):
     assert view._stats["done"].value_label.text() == "1"
     assert view._stats["pending"].isChecked() is True
     assert view.summary_label.text() == "Целей: 2"
+    assert view.progress_label.isHidden() is False
+    assert view.progress_label.text() == (
+        "Сфотографировано: 1 из 2 · Осталось сфотографировать: 1"
+    )
     view.close()
 
 
@@ -96,6 +103,7 @@ def test_wishlist_view_filters_search_actions_and_removal(qapp, populated):
     done = catalog.create_vehicle("5292", city="Москва", wanted=True)
     other = catalog.create_vehicle("1001", city="Москва", wanted=True)
     catalog.add_vehicle_to_photo(photo_ids[0], done.id)
+    catalog.set_vehicle_wanted_done(done.id, True)
     view = WishlistView(catalog)
 
     assert set(view.visible_vehicle_ids()) == {pending.id, other.id}
@@ -140,7 +148,7 @@ def test_wishlist_view_filters_search_actions_and_removal(qapp, populated):
     assert stored.is_wanted is False
     assert stored.wanted_at is None
     assert pending.id not in view.visible_vehicle_ids()
-    assert catalog.get_vehicle(done.id).is_photographed is True
+    assert catalog.get_vehicle(done.id).photo_count == 1
     assert view._stats["all"].value_label.text() == "2"
     view.close()
 
@@ -151,6 +159,7 @@ def test_wishlist_view_empty_states_offer_the_right_next_step(qapp, populated):
 
     done = catalog.create_vehicle("777", wanted=True)
     catalog.add_vehicle_to_photo(photo_ids[0], done.id)
+    catalog.set_vehicle_wanted_done(done.id, True)
 
     view = WishlistView(catalog)
     assert view.current_filter() == "pending"
@@ -168,6 +177,130 @@ def test_wishlist_view_empty_states_offer_the_right_next_step(qapp, populated):
     view.empty_button.click()
     assert view.current_filter() == "all"
     assert view.visible_vehicle_ids() == [pending.id]
+    view.close()
+
+
+def test_wishlist_view_list_mode_toggle_and_card_layout(qapp, populated):
+    catalog, _ = populated
+    from ui.wishlist_view import WishlistView
+
+    first = catalog.create_vehicle("101", wanted=True)
+    second = catalog.create_vehicle("202", wanted=True)
+    view = WishlistView(catalog)
+    view.resize(900, 600)
+
+    assert view.current_view_mode() == "grid"
+    assert view._view_buttons["grid"].isChecked() is True
+    for card in view._cards:
+        assert card._list_mode is False
+        assert card.property("list") == "false"
+        assert card.acceptDrops() is True
+        assert card.findChild(QLabel, "WishDragHandle") is not None
+
+    view.set_view_mode("list")
+    assert view.current_view_mode() == "list"
+    assert view._view_buttons["list"].isChecked() is True
+    assert view._view_buttons["grid"].isChecked() is False
+    assert view.visible_vehicle_ids() == [first.id, second.id]
+    for card in view._cards:
+        assert card._list_mode is True
+        assert card.property("list") == "true"
+        assert card.findChild(QPushButton, "Compact") is not None
+    assert view._column_count() == 1
+
+    view.set_view_mode("grid")
+    assert view.current_view_mode() == "grid"
+    for card in view._cards:
+        assert card._list_mode is False
+    view.close()
+
+
+def test_wishlist_view_checkboxes_are_todo_style_and_independent_from_photos(
+    qapp, populated
+):
+    catalog, photo_ids = populated
+    from ui.wishlist_view import WishlistView
+
+    first = catalog.create_vehicle("101", wanted=True)
+    second = catalog.create_vehicle("202", wanted=True)
+    view = WishlistView(catalog)
+    changed = []
+    view.changed.connect(lambda: changed.append(True))
+
+    card = view._cards_by_id[first.id]
+    assert card.checkbox.isChecked() is False
+    card.checkbox.setChecked(True)
+    assert catalog.get_vehicle(first.id).wanted_done is True
+    assert catalog.get_vehicle(first.id).photo_count == 0
+    assert view.visible_vehicle_ids() == [second.id]
+    assert view._stats["done"].value_label.text() == "1"
+    assert view._stats["pending"].value_label.text() == "1"
+    assert view.progress_label.text() == (
+        "Сфотографировано: 1 из 2 · Осталось сфотографировать: 1"
+    )
+    assert changed
+
+    view.set_filter("done")
+    assert view.visible_vehicle_ids() == [first.id]
+    done_card = view._cards_by_id[first.id]
+    assert done_card.checkbox.isChecked() is True
+    done_card.checkbox.setChecked(False)
+    assert catalog.get_vehicle(first.id).wanted_done is False
+    assert view.visible_vehicle_ids() == []
+    assert view.empty_title.text() == "Снятых пока нет"
+
+    # A vehicle that already has a photo can still be added and shown pending.
+    photographed = catalog.create_vehicle("303")
+    catalog.add_vehicle_to_photo(photo_ids[0], photographed.id)
+    catalog.set_vehicle_wanted(photographed.id, True)
+    view.set_filter("pending")
+    assert photographed.id in view.visible_vehicle_ids()
+    photo_card = view._cards_by_id[photographed.id]
+    assert photo_card.checkbox.isChecked() is False
+    assert _button(photo_card, "WishLink").text() == "Фото · 1"
+    photo_card.checkbox.setChecked(True)
+    assert catalog.get_vehicle(photographed.id).wanted_done is True
+    view.close()
+
+
+def test_wishlist_view_reorder_moves_cards_and_persists_order(qapp, populated):
+    catalog, _ = populated
+    from ui.wishlist_view import WishlistView
+
+    first = catalog.create_vehicle("A", wanted=True)
+    second = catalog.create_vehicle("B", wanted=True)
+    third = catalog.create_vehicle("C", wanted=True)
+    view = WishlistView(catalog)
+    assert view.visible_vehicle_ids() == [first.id, second.id, third.id]
+
+    assert view.move_vehicle(first.id, third.id, after=True) is True
+    assert view.visible_vehicle_ids() == [second.id, third.id, first.id]
+    assert [v.id for v in catalog.list_vehicles(wanted=True)] == [
+        second.id,
+        third.id,
+        first.id,
+    ]
+
+    assert view.move_vehicle(first.id, second.id, after=False) is True
+    assert view.visible_vehicle_ids() == [first.id, second.id, third.id]
+
+    # Dragging within the filtered «pending» subset keeps hidden done cards in
+    # place and persists the merged full order.
+    catalog.set_vehicle_wanted_done(second.id, True)
+    view.reload()
+    assert view.visible_vehicle_ids() == [first.id, third.id]
+    assert view.move_vehicle(third.id, first.id, after=False) is True
+    assert view.visible_vehicle_ids() == [third.id, first.id]
+    assert [v.id for v in catalog.list_vehicles(wanted=True)] == [
+        third.id,
+        second.id,
+        first.id,
+    ]
+
+    reopened = WishlistView(catalog)
+    assert reopened.visible_vehicle_ids() == [third.id, first.id]
+    assert reopened.move_vehicle(first.id, third.id, after=True) is False
+    reopened.close()
     view.close()
 
 
@@ -205,7 +338,7 @@ def test_vehicle_card_dialog_edits_wishlist_flag(qapp, populated):
 
 
 def test_sidebar_wishlist_quick_item_and_counter(qapp, populated):
-    catalog, photo_ids = populated
+    catalog, _ = populated
     from ui.sidebar import KIND_SECTION, Sidebar
     from tests.test_ui_vehicles import _iter_tree
 
@@ -224,10 +357,10 @@ def test_sidebar_wishlist_quick_item_and_counter(qapp, populated):
     sidebar._restore_selection((KIND_SECTION, "wishlist"))
     assert selected == ["wishlist"]
 
-    catalog.add_vehicle_to_photo(photo_ids[0], wanted.id)
+    catalog.set_vehicle_wanted_done(wanted.id, True)
     sidebar.update_wishlist_count()
     assert quick.text(1) == "0"
-    catalog.remove_vehicle_from_photo(photo_ids[0], wanted.id)
+    catalog.set_vehicle_wanted_done(wanted.id, False)
     sidebar.update_wishlist_count()
     assert quick.text(1) == "1"
     sidebar.close()
@@ -240,6 +373,7 @@ def test_main_window_wishlist_page_live_status_and_photos_link(qapp, populated):
     pending = catalog.create_vehicle("3124", city="Казань", wanted=True)
     done = catalog.create_vehicle("5292", city="Москва", wanted=True)
     catalog.add_vehicle_to_photo(photo_ids[0], done.id)
+    catalog.set_vehicle_wanted_done(done.id, True)
     window = MainWindow(catalog)
     try:
         window._show_wishlist_section()
@@ -250,8 +384,9 @@ def test_main_window_wishlist_page_live_status_and_photos_link(qapp, populated):
         assert window.count_label.text() == "Хочу снять: 1 из 2"
         assert window.sidebar._quick_items["wishlist"].text(1) == "1"
 
-        # Linking a photo through the shared vehicle card fulfils the goal.
+        # Ticking the Todo-style checkbox through the shared card fulfils the goal.
         catalog.add_vehicle_to_photo(photo_ids[1], pending.id)
+        catalog.set_vehicle_wanted_done(pending.id, True)
         window._on_vehicles_changed({pending.id})
         assert window.wishlist_view.visible_vehicle_ids() == []
         assert window.wishlist_view.empty_title.text() == "Всё из списка уже снято"

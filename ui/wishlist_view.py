@@ -1,17 +1,21 @@
 """«Хочу сфотографировать» — the personal photo-wishlist built on vehicle cards.
 
 A wishlist entry is not a copy of a vehicle: it is the same ``vehicles`` row
-that the photo panel links to.  The flag lives on the vehicle, and a goal is
-considered photographed as soon as at least one photo is attached to it.
+that the photo panel links to.  The flag lives on the vehicle; completion is a
+manual Todo-style checkbox (``wanted_done``), intentionally independent from
+linked photos so an already photographed bus can be added to the list again.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QMimeData, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QDrag
 from PyQt6.QtWidgets import (
+    QApplication,
     QButtonGroup,
+    QCheckBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -24,23 +28,18 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-# QLineEdit.ActionPosition переиспользуется для выравнивания иконок в кнопках карточек.
-
 from core.catalog import Catalog
-from core.models import VEHICLE_TYPE_LABELS, Vehicle
+from core.models import Vehicle
 
 from . import icons
 from .theme import ThemeConfig, ThemePalette, theme_manager
 
+#: MIME type used while dragging a wishlist card to a new position.
+_WISH_MIME = "application/x-pazik-wishlist-vehicle"
 
-def _vehicle_type_label(vehicle: Vehicle) -> str:
-    if not vehicle.model_name:
-        return "Модель не указана"
-    if vehicle.vehicle_type:
-        type_name = VEHICLE_TYPE_LABELS.get(vehicle.vehicle_type)
-        if type_name:
-            return f"{type_name} · {vehicle.model_name}"
-    return vehicle.model_name
+
+def _vehicle_model_label(vehicle: Vehicle) -> str:
+    return vehicle.model_name or "Модель не указана"
 
 
 def _vehicle_place(vehicle: Vehicle) -> str:
@@ -53,6 +52,58 @@ def _short_note(text: Optional[str], limit: int = 150) -> str:
     if len(value) <= limit:
         return value
     return value[: limit - 1].rstrip() + "…"
+
+
+class _DragHandle(QLabel):
+    """Grip that starts a drag-and-drop reorder of the wishlist card."""
+
+    def __init__(
+        self, vehicle_id: int, icon, parent: Optional[QWidget] = None
+    ):
+        super().__init__(parent)
+        self._vehicle_id = int(vehicle_id)
+        self._press_pos = None
+        self.setObjectName("WishDragHandle")
+        self.setFixedSize(22, 24)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setToolTip("Перетащите, чтобы изменить порядок в списке")
+        self.set_icon(icon)
+
+    def set_icon(self, icon) -> None:
+        self.setPixmap(icon.pixmap(QSize(16, 16)))
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if self._press_pos is None or not (
+            event.buttons() & Qt.MouseButton.LeftButton
+        ):
+            return
+        distance = (
+            event.position().toPoint() - self._press_pos
+        ).manhattanLength()
+        if distance < QApplication.startDragDistance():
+            return
+        self._press_pos = None
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(_WISH_MIME, str(self._vehicle_id).encode("utf-8"))
+        drag.setMimeData(mime)
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        try:
+            drag.exec(Qt.DropAction.MoveAction)
+        finally:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._press_pos = None
+        super().mouseReleaseEvent(event)
 
 
 class _WishStatButton(QPushButton):
@@ -88,12 +139,19 @@ class _WishStatButton(QPushButton):
 
 
 class _WishCard(QFrame):
-    """One vehicle in the wishlist: identity, status and contextual actions."""
+    """One vehicle in the wishlist: checkbox, identity, status and actions.
+
+    The same widget renders both the tile (grid) and the compact row (list)
+    presentation; ``list_mode`` selects which layout is built.
+    """
 
     def __init__(
         self,
         vehicle: Vehicle,
         *,
+        list_mode: bool = False,
+        done_toggled,
+        move_requested,
         edit_requested,
         photos_requested,
         remove_requested,
@@ -101,66 +159,141 @@ class _WishCard(QFrame):
     ):
         super().__init__(parent)
         self.vehicle = vehicle
+        self._list_mode = list_mode
+        self._move_requested = move_requested
+        self._drop_edge: Optional[str] = None
         self.setObjectName("WishCard")
         self.setProperty("done", "true" if vehicle.is_photographed else "false")
+        self.setProperty("list", "true" if list_mode else "false")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.setMinimumHeight(178)
+        self.setAcceptDrops(True)
+        if list_mode:
+            self.setMinimumHeight(68)
+        else:
+            self.setMinimumHeight(178)
 
+        palette = theme_manager().palette
+
+        self.checkbox = QCheckBox()
+        self.checkbox.setObjectName("WishCheck")
+        self.checkbox.setChecked(vehicle.is_photographed)
+        self.checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.checkbox.setToolTip(
+            "Сфотографировано — снять отметку"
+            if vehicle.is_photographed
+            else "Отметить как сфотографированное"
+        )
+        self.checkbox.setAccessibleName(
+            f"Сфотографировано: № {vehicle.fleet_number}"
+        )
+        self.checkbox.toggled.connect(
+            lambda checked: done_toggled(vehicle.id, checked)
+        )
+
+        self.drag_handle = _DragHandle(
+            vehicle.id, icons.drag_handle_icon(palette.muted)
+        )
+
+        self.number = QLabel(f"№ {vehicle.fleet_number}")
+        self.number.setObjectName(
+            "WishRowNumber" if list_mode else "WishNumber"
+        )
+        self.number.setToolTip(f"Бортовой номер: {vehicle.fleet_number}")
+        self.number.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+
+        model_text = _vehicle_model_label(vehicle)
+        self.model = QLabel(model_text)
+        self.model.setObjectName("WishModel")
+        self.model.setToolTip(model_text)
+
+        place_text = _vehicle_place(vehicle)
+        self.place = QLabel(place_text)
+        self.place.setObjectName("WishMeta")
+        self.place.setToolTip(place_text)
+
+        self.status = QLabel("Снято" if vehicle.is_photographed else "Хочу снять")
+        self.status.setObjectName("WishStatus")
+        self.status.setProperty(
+            "state", "done" if vehicle.is_photographed else "pending"
+        )
+        self.status.setToolTip(
+            f"Отмечено как сфотографированное · привязано фотографий: "
+            f"{vehicle.photo_count}"
+            if vehicle.is_photographed
+            else "Ещё не отмечено как сфотографированное"
+        )
+
+        self.edit_btn = QPushButton(
+            "Открыть" if list_mode else "Открыть карточку"
+        )
+        self.edit_btn.setObjectName("Compact")
+        self.edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.edit_btn.setToolTip(
+            "Открыть карточку техники: модель, парк, номера, заметки"
+        )
+        self.edit_btn.setIcon(icons.edit_icon(palette.muted))
+        self.edit_btn.setIconSize(QSize(14, 14))
+        self.edit_btn.clicked.connect(lambda: edit_requested(vehicle.id))
+
+        self.photos_btn: Optional[QPushButton] = None
+        if vehicle.photo_count > 0:
+            self.photos_btn = QPushButton(f"Фото · {vehicle.photo_count}")
+            self.photos_btn.setObjectName("WishLink")
+            self.photos_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.photos_btn.setToolTip(
+                "Показать фотографии этой единицы техники"
+            )
+            self.photos_btn.setIcon(icons.open_photo_icon(palette.muted))
+            self.photos_btn.setIconSize(QSize(14, 14))
+            self.photos_btn.clicked.connect(
+                lambda: photos_requested(vehicle.id)
+            )
+
+        self.remove_btn = QPushButton("Убрать")
+        self.remove_btn.setObjectName("CompactGhost")
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove_btn.setToolTip(
+            "Убрать из списка желаемого. Карточка, история и фотографии сохранятся."
+        )
+        self.remove_btn.setIcon(icons.trash_icon(palette.muted))
+        self.remove_btn.setIconSize(QSize(14, 14))
+        self.remove_btn.clicked.connect(lambda: remove_requested(vehicle))
+
+        if list_mode:
+            self._build_list_layout()
+        else:
+            self._build_grid_layout()
+
+    # -- layouts -----------------------------------------------------------
+    def _build_grid_layout(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 14, 13)
         root.setSpacing(8)
 
         top = QHBoxLayout()
         top.setSpacing(8)
-
-        type_badge = QLabel()
-        type_badge.setFixedSize(24, 24)
-        type_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        type_badge.setObjectName("TypeBadge")
-        vtype = vehicle.vehicle_type or "other"
-        type_label_ru = VEHICLE_TYPE_LABELS.get(vtype, "Другой")
-        type_badge.setText(type_label_ru[0].upper())
-        type_badge.setToolTip(type_label_ru)
-        top.addWidget(type_badge)
-
-        number = QLabel(f"№ {vehicle.fleet_number}")
-        number.setObjectName("WishNumber")
-        number.setToolTip(f"Бортовой номер: {vehicle.fleet_number}")
-        number.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        top.addWidget(number)
+        top.addWidget(self.checkbox, 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(self.number)
         top.addStretch(1)
-        status = QLabel("Снято" if vehicle.is_photographed else "Хочу снять")
-        status.setObjectName("WishStatus")
-        status.setProperty("state", "done" if vehicle.is_photographed else "pending")
-        status.setToolTip(
-            f"Привязано фотографий: {vehicle.photo_count}"
-            if vehicle.is_photographed
-            else "Ещё нет ни одной привязанной фотографии"
-        )
-        top.addWidget(status, 0, Qt.AlignmentFlag.AlignTop)
+        top.addWidget(self.status, 0, Qt.AlignmentFlag.AlignTop)
+        top.addWidget(self.drag_handle, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(top)
 
-        type_label = _vehicle_type_label(vehicle)
-        model = QLabel(type_label)
-        model.setObjectName("WishModel")
-        model.setWordWrap(True)
-        model.setToolTip(type_label)
-        root.addWidget(model)
+        self.model.setWordWrap(True)
+        root.addWidget(self.model)
 
-        place_text = _vehicle_place(vehicle)
-        place = QLabel(place_text)
-        place.setObjectName("WishMeta")
-        place.setWordWrap(True)
-        place.setToolTip(place_text)
-        root.addWidget(place)
+        self.place.setWordWrap(True)
+        root.addWidget(self.place)
 
-        note_text = _short_note(vehicle.notes)
+        note_text = _short_note(self.vehicle.notes)
         if note_text:
             note = QLabel(note_text)
             note.setObjectName("WishNote")
             note.setWordWrap(True)
-            note.setToolTip(vehicle.notes or "")
+            note.setToolTip(self.vehicle.notes or "")
             root.addWidget(note)
         else:
             # Keeps the action row aligned across cards with and without notes.
@@ -172,35 +305,119 @@ class _WishCard(QFrame):
         root.addStretch(1)
         actions = QHBoxLayout()
         actions.setSpacing(4)
-        edit_btn = QPushButton("Открыть карточку")
-        edit_btn.setObjectName("Compact")
-        edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        edit_btn.setToolTip("Открыть карточку техники: модель, парк, номера, заметки")
-        edit_btn.setIcon(icons.edit_icon(theme_manager().palette.muted))
-        edit_btn.setIconSize(QSize(14, 14))
-        edit_btn.clicked.connect(lambda: edit_requested(vehicle.id))
-        actions.addWidget(edit_btn)
-        if vehicle.is_photographed:
-            photos_btn = QPushButton(f"Фото · {vehicle.photo_count}")
-            photos_btn.setObjectName("WishLink")
-            photos_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            photos_btn.setToolTip("Показать фотографии этой единицы техники")
-            photos_btn.setIcon(icons.open_photo_icon(theme_manager().palette.muted))
-            photos_btn.setIconSize(QSize(14, 14))
-            photos_btn.clicked.connect(lambda: photos_requested(vehicle.id))
-            actions.addWidget(photos_btn)
+        actions.addWidget(self.edit_btn)
+        if self.photos_btn is not None:
+            actions.addWidget(self.photos_btn)
         actions.addStretch(1)
-        remove_btn = QPushButton("Убрать")
-        remove_btn.setObjectName("CompactGhost")
-        remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        remove_btn.setToolTip(
-            "Убрать из списка желаемого. Карточка, история и фотографии сохранятся."
-        )
-        remove_btn.setIcon(icons.trash_icon(theme_manager().palette.muted))
-        remove_btn.setIconSize(QSize(14, 14))
-        remove_btn.clicked.connect(lambda: remove_requested(vehicle))
-        actions.addWidget(remove_btn)
+        actions.addWidget(self.remove_btn)
         root.addLayout(actions)
+
+    def _build_list_layout(self) -> None:
+        root = QHBoxLayout(self)
+        root.setContentsMargins(12, 9, 12, 9)
+        root.setSpacing(10)
+        root.addWidget(self.checkbox, 0, Qt.AlignmentFlag.AlignVCenter)
+        root.addWidget(self.drag_handle, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        first_line = QHBoxLayout()
+        first_line.setSpacing(8)
+        first_line.addWidget(self.number)
+        self.model.setWordWrap(False)
+        self.model.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        first_line.addWidget(self.model, 1)
+        info.addLayout(first_line)
+
+        place_text = _vehicle_place(self.vehicle)
+        note_text = _short_note(self.vehicle.notes, 110)
+        meta_text = place_text + (f" · {note_text}" if note_text else "")
+        meta = QLabel(meta_text)
+        meta.setObjectName("WishMeta")
+        meta.setToolTip(
+            place_text + (f"\n{self.vehicle.notes}" if self.vehicle.notes else "")
+        )
+        meta.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        info.addWidget(meta)
+        root.addLayout(info, 1)
+
+        root.addWidget(self.status, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(4)
+        actions.addWidget(self.edit_btn)
+        if self.photos_btn is not None:
+            actions.addWidget(self.photos_btn)
+        actions.addWidget(self.remove_btn)
+        root.addLayout(actions)
+
+    def refresh_icons(self, palette: ThemePalette) -> None:
+        self.drag_handle.set_icon(icons.drag_handle_icon(palette.muted))
+        self.edit_btn.setIcon(icons.edit_icon(palette.muted))
+        if self.photos_btn is not None:
+            self.photos_btn.setIcon(icons.open_photo_icon(palette.muted))
+        self.remove_btn.setIcon(icons.trash_icon(palette.muted))
+
+    # -- drag and drop reordering -----------------------------------------
+    def _source_vehicle_id(self, event) -> Optional[int]:
+        mime = event.mimeData()
+        if not mime.hasFormat(_WISH_MIME):
+            return None
+        try:
+            source_id = int(bytes(mime.data(_WISH_MIME)).decode("utf-8"))
+        except (TypeError, ValueError):
+            return None
+        if source_id == self.vehicle.id:
+            return None
+        return source_id
+
+    def _edge_for_position(self, pos) -> str:
+        return "after" if pos.y() >= self.height() / 2 else "before"
+
+    def _set_drop_edge(self, edge: Optional[str]) -> None:
+        if self._drop_edge == edge:
+            return
+        self._drop_edge = edge
+        self.setProperty("drop", edge or "")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if self._source_vehicle_id(event) is None:
+            event.ignore()
+            return
+        self._set_drop_edge(
+            self._edge_for_position(event.position().toPoint())
+        )
+        event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if self._source_vehicle_id(event) is None:
+            event.ignore()
+            return
+        self._set_drop_edge(
+            self._edge_for_position(event.position().toPoint())
+        )
+        event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._set_drop_edge(None)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        source_id = self._source_vehicle_id(event)
+        edge = self._edge_for_position(event.position().toPoint())
+        self._set_drop_edge(None)
+        if source_id is None:
+            event.ignore()
+            return
+        self._move_requested(source_id, self.vehicle.id, edge == "after")
+        event.acceptProposedAction()
 
 
 class WishlistView(QWidget):
@@ -216,17 +433,23 @@ class WishlistView(QWidget):
         ("pending", "Осталось снять", "pending"),
         ("done", "Снято", "done"),
     )
+    _VIEW_MODES = (
+        ("grid", "Плитка", "Показать карточки плиткой"),
+        ("list", "Список", "Показать карточки компактным списком"),
+    )
 
     def __init__(self, catalog: Catalog, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.catalog = catalog
         self.setObjectName("WishlistView")
         self._filter = "pending"
+        self._view_mode = "grid"
         self._palette = theme_manager().palette
         self._cards: list[_WishCard] = []
         self._cards_by_id: dict[int, _WishCard] = {}
         self._columns = 0
         self._vehicles: list[Vehicle] = []
+        self._view_buttons: dict[str, QPushButton] = {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(4, 8, 4, 0)
@@ -259,8 +482,9 @@ class WishlistView(QWidget):
         title_col.addWidget(title)
         self.subtitle = QLabel(
             "Личные цели для съёмки — на общей базе техники. Добавьте единицу "
-            "в список, а привязка фотографии к её карточке автоматически "
-            "отметит цель как снятую."
+            "в список и отмечайте сфотографированное флажком на карточке, "
+            "как в списке дел. Карточку можно добавить снова, даже если "
+            "фотографии у неё уже есть."
         )
         self.subtitle.setObjectName("Muted")
         self.subtitle.setWordWrap(True)
@@ -292,7 +516,11 @@ class WishlistView(QWidget):
             stats.addWidget(button, 1)
         root.addLayout(stats)
 
-        # --- Search above the cards --------------------------------------
+        self.progress_label = QLabel("")
+        self.progress_label.setObjectName("WishProgress")
+        root.addWidget(self.progress_label)
+
+        # --- Search and view mode above the cards -------------------------
         toolbar = QHBoxLayout()
         toolbar.setSpacing(10)
         self.search = QLineEdit()
@@ -315,9 +543,37 @@ class WishlistView(QWidget):
         self._clear_action.triggered.connect(self.search.clear)
         self.search.textChanged.connect(self._on_search_changed)
         toolbar.addWidget(self.search, 1)
+
         self.summary_label = QLabel("")
         self.summary_label.setObjectName("MutedSmall")
         toolbar.addWidget(self.summary_label)
+
+        view_switch = QHBoxLayout()
+        view_switch.setSpacing(4)
+        self._view_group = QButtonGroup(self)
+        self._view_group.setExclusive(True)
+        for mode, caption, tip in self._VIEW_MODES:
+            button = QPushButton(caption)
+            button.setObjectName("WishViewButton")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip(tip)
+            button.setIconSize(QSize(15, 15))
+            button.setIcon(
+                icons.grid_small_icon(self._palette.muted)
+                if mode == "grid"
+                else icons.list_icon(self._palette.muted)
+            )
+            button.clicked.connect(
+                lambda _checked=False, view_mode=mode: self.set_view_mode(
+                    view_mode
+                )
+            )
+            self._view_group.addButton(button)
+            self._view_buttons[mode] = button
+            view_switch.addWidget(button)
+        self._view_buttons[self._view_mode].setChecked(True)
+        toolbar.addLayout(view_switch)
         root.addLayout(toolbar)
 
         # --- Cards --------------------------------------------------------
@@ -386,8 +642,53 @@ class WishlistView(QWidget):
     def current_filter(self) -> str:
         return self._filter
 
+    def set_view_mode(self, mode: str) -> None:
+        """Switch between tile («grid») and compact row («list») cards."""
+        if mode not in self._view_buttons:
+            return
+        changed = mode != self._view_mode
+        self._view_mode = mode
+        self._view_buttons[mode].setChecked(True)
+        if changed:
+            self._rebuild_cards(self._vehicles)
+            self._refresh_icons()
+
+    def current_view_mode(self) -> str:
+        return self._view_mode
+
     def visible_vehicle_ids(self) -> list[int]:
         return [card.vehicle.id for card in self._cards]
+
+    def move_vehicle(
+        self, vehicle_id: int, target_id: int, *, after: bool = True
+    ) -> bool:
+        """Move *vehicle_id* before/after *target_id* and persist the order.
+
+        Works on the visible (filtered/searched) subset and merges it back into
+        the full wishlist order so hidden cards keep their positions.
+        """
+        visible = [card.vehicle.id for card in self._cards]
+        if (
+            vehicle_id not in visible
+            or target_id not in visible
+            or vehicle_id == target_id
+        ):
+            return False
+        new_visible = [vid for vid in visible if vid != vehicle_id]
+        target_index = new_visible.index(target_id)
+        new_visible.insert(target_index + (1 if after else 0), vehicle_id)
+        if new_visible == visible:
+            return False
+        all_ids = [vehicle.id for vehicle in self.catalog.list_vehicles(wanted=True)]
+        visible_set = set(visible)
+        replacement = iter(new_visible)
+        merged = [
+            next(replacement) if vid in visible_set else vid for vid in all_ids
+        ]
+        self.catalog.reorder_wishlist(merged)
+        self.reload()
+        self.changed.emit()
+        return True
 
     def reload(self, reset_scroll: bool = False) -> None:
         """Re-read the shared vehicle table and rebuild the visible goals."""
@@ -406,14 +707,9 @@ class WishlistView(QWidget):
             visible = [vehicle for vehicle in wanted if vehicle.is_photographed]
         else:
             visible = list(wanted)
-        visible.sort(
-            key=lambda vehicle: (
-                vehicle.is_photographed,
-                vehicle.fleet_number.casefold(),
-            )
-        )
         self._vehicles = visible
         self._rebuild_cards(visible)
+        self._update_progress(counts)
         self._update_summary(counts, len(visible), bool(text))
         self._update_empty_state(counts, len(visible), bool(text))
         self.scroll.verticalScrollBar().setValue(scroll_value)
@@ -425,6 +721,9 @@ class WishlistView(QWidget):
         self._cards = [
             _WishCard(
                 vehicle,
+                list_mode=self._view_mode == "list",
+                done_toggled=self._on_done_toggled,
+                move_requested=self._on_move_requested,
                 edit_requested=self.edit_requested.emit,
                 photos_requested=self.photos_requested.emit,
                 remove_requested=self._remove_vehicle,
@@ -449,6 +748,8 @@ class WishlistView(QWidget):
         self._cards_by_id = {}
 
     def _column_count(self) -> int:
+        if self._view_mode == "list":
+            return 1
         width = self.scroll.viewport().width() if self.scroll else 700
         if width >= 1020:
             return 3
@@ -467,6 +768,16 @@ class WishlistView(QWidget):
         for column in range(5):
             self._grid.setColumnStretch(column, 1 if column < columns else 0)
         self._columns = columns
+
+    def _update_progress(self, counts: dict[str, int]) -> None:
+        total = counts.get("total", 0)
+        pending = counts.get("pending", 0)
+        done = counts.get("done", 0)
+        self.progress_label.setText(
+            f"Сфотографировано: {done} из {total} · "
+            f"Осталось сфотографировать: {pending}"
+        )
+        self.progress_label.setVisible(total > 0)
 
     def _update_summary(self, counts: dict[str, int], shown: int, searching: bool) -> None:
         if searching:
@@ -490,7 +801,8 @@ class WishlistView(QWidget):
             text = (
                 "Добавьте транспорт, который хочется сфотографировать. Это будет "
                 "та же карточка техники, что используется для фотографий, — "
-                "без дублирования в отдельной базе."
+                "без дублирования в отдельной базе. Отмечайте снятые цели "
+                "флажком на карточке."
             )
             action = "Добавить в список"
         elif searching:
@@ -505,16 +817,16 @@ class WishlistView(QWidget):
             mode = "done_filter"
             title = "Всё из списка уже снято"
             text = (
-                "Транспорта без привязанных фотографий не осталось. Можно "
-                "посмотреть снятые цели или добавить новую."
+                "Все цели отмечены как сфотографированные. Можно посмотреть "
+                "снятые цели или добавить новую."
             )
             action = "Показать снятые"
         elif self._filter == "done":
             mode = "done_filter"
             title = "Снятых пока нет"
             text = (
-                "Привяжите снимок к карточке техники в фотографии или в "
-                "разделе «Техника на снимке» — цель автоматически станет снятой."
+                "Отметьте цель флажком на карточке, когда сфотографируете её, — "
+                "она автоматически перейдёт в этот раздел."
             )
             action = "Показать список"
         else:
@@ -537,6 +849,19 @@ class WishlistView(QWidget):
             self.set_filter("done")
         else:
             self.set_filter("all")
+
+    def _on_done_toggled(self, vehicle_id: int, done: bool) -> None:
+        vehicle = self.catalog.get_vehicle(vehicle_id)
+        if vehicle.wanted_done == bool(done):
+            return
+        self.catalog.set_vehicle_wanted_done(vehicle_id, done)
+        self.reload()
+        self.changed.emit()
+
+    def _on_move_requested(
+        self, source_id: int, target_id: int, after: bool
+    ) -> None:
+        self.move_vehicle(source_id, target_id, after=after)
 
     def _remove_vehicle(self, vehicle: Vehicle) -> None:
         self.catalog.set_vehicle_wanted(vehicle.id, False)
@@ -564,6 +889,10 @@ class WishlistView(QWidget):
         )
         self._search_action.setIcon(icons.search_icon(palette.muted))
         self._clear_action.setIcon(icons.clear_icon(palette.muted))
+        self._view_buttons["grid"].setIcon(icons.grid_small_icon(palette.muted))
+        self._view_buttons["list"].setIcon(icons.list_icon(palette.muted))
+        for card in self._cards:
+            card.refresh_icons(palette)
 
     def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
         self._palette = palette

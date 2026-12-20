@@ -464,6 +464,70 @@ QFrame#WishCard[done="true"] {{
     border-color: {wish_done_border};
 }}
 
+QFrame#WishCard[drop="before"] {{
+    border-top: 2px solid {palette.accent};
+}}
+
+QFrame#WishCard[drop="after"] {{
+    border-bottom: 2px solid {palette.accent};
+}}
+
+QLabel#WishDragHandle {{
+    border-radius: 5px;
+}}
+
+QLabel#WishDragHandle:hover {{
+    background-color: {ghost_hover};
+}}
+
+QPushButton#WishViewButton {{
+    background-color: transparent;
+    border: 1px solid {palette.border_subtle};
+    border-radius: 7px;
+    padding: 4px 9px;
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
+}}
+
+QPushButton#WishViewButton:hover {{
+    background-color: {ghost_hover};
+    color: {palette.text};
+}}
+
+QPushButton#WishViewButton:checked {{
+    background-color: {wish_accent_bg};
+    border-color: {palette.accent};
+    color: {palette.text_strong};
+}}
+
+QCheckBox#WishCheck {{
+    spacing: 0;
+}}
+
+QCheckBox#WishCheck::indicator {{
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    border: 2px solid {palette.border_strong};
+    background-color: {palette.input_bg};
+}}
+
+QCheckBox#WishCheck::indicator:hover {{
+    border-color: {palette.accent};
+}}
+
+QCheckBox#WishCheck::indicator:checked {{
+    background-color: {palette.accent};
+    border-color: {palette.accent};
+    image: url("{check_svg}");
+}}
+
+QCheckBox#WishCheck::indicator:checked:hover {{
+    background-color: {palette.accent_hover};
+    border-color: {palette.accent_hover};
+}}
+
 QPushButton#WishStatButton {{
     background-color: {card_bg};
     border: 1px solid {palette.border_subtle};
@@ -1419,6 +1483,19 @@ QLabel#WishNumber {{
     font-weight: 600;
 }}
 
+QLabel#WishRowNumber {{
+    color: {palette.text_strong};
+    font-size: {FONT_PX_LG}px;
+    font-weight: 600;
+}}
+
+QLabel#WishProgress {{
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
+    padding: 0px 2px;
+}}
+
 QLabel#WishModel {{
     color: {palette.text};
     font-size: {FONT_PX_BASE_SM}px;
@@ -1454,14 +1531,6 @@ QLabel#WishStatus[state="pending"] {{
 QLabel#WishStatus[state="done"] {{
     background-color: {wish_done_bg};
     color: {palette.success};
-}}
-
-QLabel#TypeBadge {{
-    background-color: {palette.accent};
-    color: {palette.accent_text};
-    border-radius: 12px;
-    font-size: {FONT_PX_XS}px;
-    font-weight: 600;
 }}
 
 QLabel#WishEmptyTitle {{

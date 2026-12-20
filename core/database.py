@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .models import VEHICLE_TYPES
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -135,6 +135,9 @@ CREATE TABLE IF NOT EXISTS vehicles (
     notes           TEXT,
     is_wanted       INTEGER NOT NULL DEFAULT 0,  -- in the «хочу сфотографировать» list
     wanted_at       TEXT,                         -- when it was added to that list
+    wanted_done     INTEGER NOT NULL DEFAULT 0,  -- Todo-style «сфотографировано» tick
+    wanted_done_at  TEXT,                         -- when it was ticked off
+    wanted_order    INTEGER NOT NULL DEFAULT 0,  -- manual drag-and-drop position
     created_at      TEXT NOT NULL,
     updated_at      TEXT
 );
@@ -348,6 +351,43 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_vehicles_wanted "
                 "ON vehicles(is_wanted, wanted_at)"
             )
+
+        # v8: manual Todo-style completion and ordering for the wishlist.
+        # Previously «снято» was derived from photo links; preserve that state
+        # once by copying it into ``wanted_done``, after which the checkbox is
+        # the single source of truth and already-photographed cards can be
+        # added as fresh pending goals.
+        if from_version <= 7 < to_version:
+            columns = {
+                row[1]
+                for row in self.conn.execute("PRAGMA table_info(vehicles)").fetchall()
+            }
+            for name, declaration in (
+                ("wanted_done", "INTEGER NOT NULL DEFAULT 0"),
+                ("wanted_done_at", "TEXT"),
+                ("wanted_order", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if name not in columns:
+                    self.conn.execute(
+                        f"ALTER TABLE vehicles ADD COLUMN {name} {declaration}"
+                    )
+            self.conn.execute(
+                "UPDATE vehicles SET wanted_done = 1, "
+                "  wanted_done_at = COALESCE(wanted_at, updated_at, created_at) "
+                "WHERE is_wanted = 1 AND EXISTS ("
+                "  SELECT 1 FROM vehicle_photos vp WHERE vp.vehicle_id = vehicles.id)"
+            )
+            # Give already wanted cards a stable initial order (pending first,
+            # then by fleet number — matching the old list presentation).
+            wanted_rows = self.conn.execute(
+                "SELECT id FROM vehicles WHERE is_wanted = 1 "
+                "ORDER BY wanted_done, py_lower(fleet_number), id"
+            ).fetchall()
+            for index, row in enumerate(wanted_rows):
+                self.conn.execute(
+                    "UPDATE vehicles SET wanted_order = ? WHERE id = ?",
+                    (index, row[0]),
+                )
 
     def _seed_builtin_categories(self) -> None:
         with self._lock:

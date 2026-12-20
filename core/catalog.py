@@ -306,8 +306,7 @@ class Catalog:
             "    SELECT 1 FROM photo_tags pt WHERE pt.photo_id = p.id"
             "  ) THEN 1 ELSE 0 END), 0) AS untagged_count, "
             "  (SELECT COUNT(*) FROM vehicles v WHERE v.is_wanted = 1 "
-            "    AND NOT EXISTS (SELECT 1 FROM vehicle_photos vp "
-            "      WHERE vp.vehicle_id = v.id)) AS wishlist_count "
+            "    AND v.wanted_done = 0) AS wishlist_count "
             "FROM photos p"
         )
         if not r:
@@ -1003,14 +1002,23 @@ class Catalog:
                 return self.set_vehicle_wanted(vehicle_id, True)
             return self.get_vehicle(vehicle_id)
         timestamp = now_iso()
+        wanted_order = 0
+        if wanted:
+            row = self.db.query_one(
+                "SELECT COALESCE(MAX(wanted_order), -1) + 1 AS next_order "
+                "FROM vehicles WHERE is_wanted = 1"
+            )
+            wanted_order = int(row["next_order"]) if row else 0
         cur = self.db.execute(
             "INSERT INTO vehicles(model_id, depot_id, fleet_number, city, "
-            "city_confirmed, notes, is_wanted, wanted_at, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "city_confirmed, notes, is_wanted, wanted_at, wanted_done, "
+            "wanted_done_at, wanted_order, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)",
             (
                 model_id, depot_id, fleet_number, city,
                 1 if city_confirmed else 0, notes,
-                1 if wanted else 0, timestamp if wanted else None, timestamp,
+                1 if wanted else 0, timestamp if wanted else None,
+                wanted_order, timestamp,
             ),
         )
         self.db.commit()
@@ -1040,12 +1048,14 @@ class Catalog:
         *,
         wanted: bool | None = None,
         photographed: bool | None = None,
+        wanted_done: bool | None = None,
     ) -> list[Vehicle]:
         """List vehicle cards filtered by depot/model or a free-text search over
         current and historic numbers, model, depot, group and city.
 
         ``wanted=True`` limits the result to the «Хочу сфотографировать» list;
-        ``photographed=False/True`` keeps goals without / with linked photos.
+        ``wanted_done=True/False`` filters by the manual Todo-style checkbox;
+        ``photographed=False/True`` keeps cards without / with linked photos.
         These filters share the very same vehicle rows photos are linked to.
         """
         where: list[str] = []
@@ -1059,6 +1069,9 @@ class Catalog:
         if wanted is not None:
             where.append("v.is_wanted = ?")
             params.append(1 if wanted else 0)
+        if wanted_done is not None:
+            where.append("v.wanted_done = ?")
+            params.append(1 if wanted_done else 0)
         if photographed is not None:
             exists = (
                 "EXISTS (SELECT 1 FROM vehicle_photos vp "
@@ -1081,7 +1094,10 @@ class Catalog:
         sql = self._VEHICLE_SELECT
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY v.fleet_number"
+        if wanted is True:
+            sql += " ORDER BY v.wanted_order, py_lower(v.fleet_number), v.id"
+        else:
+            sql += " ORDER BY v.fleet_number"
         return [_row_to_vehicle(r) for r in self.db.query(sql, tuple(params))]
 
     def set_vehicle_wanted(self, vehicle_id: int, wanted: bool) -> Vehicle:
@@ -1096,26 +1112,97 @@ class Catalog:
             return vehicle
         timestamp = now_iso()
         if wanted:
+            row = self.db.query_one(
+                "SELECT COALESCE(MAX(wanted_order), -1) + 1 AS next_order "
+                "FROM vehicles WHERE is_wanted = 1"
+            )
+            next_order = int(row["next_order"]) if row else 0
+            # Adding a card (even one that already has photos) always starts
+            # as a fresh pending goal: the checkbox, not photo links, decides
+            # whether this wishlist entry has been photographed.
             self.db.execute(
-                "UPDATE vehicles SET is_wanted = 1, wanted_at = ?, updated_at = ? "
-                "WHERE id = ?",
-                (timestamp, timestamp, vehicle_id),
+                "UPDATE vehicles SET is_wanted = 1, wanted_at = ?, "
+                "wanted_done = 0, wanted_done_at = NULL, wanted_order = ?, "
+                "updated_at = ? WHERE id = ?",
+                (timestamp, next_order, timestamp, vehicle_id),
             )
         else:
             self.db.execute(
-                "UPDATE vehicles SET is_wanted = 0, wanted_at = NULL, updated_at = ? "
-                "WHERE id = ?",
+                "UPDATE vehicles SET is_wanted = 0, wanted_at = NULL, "
+                "wanted_done = 0, wanted_done_at = NULL, wanted_order = 0, "
+                "updated_at = ? WHERE id = ?",
                 (timestamp, vehicle_id),
             )
         self.db.commit()
         return self.get_vehicle(vehicle_id)
 
+    def set_vehicle_wanted_done(self, vehicle_id: int, done: bool) -> Vehicle:
+        """Tick / untick a wishlist goal like a Todo-list checkbox.
+
+        This state is independent from linked photos, so a vehicle that was
+        already photographed can be added to the wishlist again and ticked off
+        separately.
+        """
+        vehicle = self.get_vehicle(vehicle_id)
+        done = bool(done)
+        if vehicle.wanted_done == done:
+            return vehicle
+        timestamp = now_iso()
+        if done:
+            self.db.execute(
+                "UPDATE vehicles SET wanted_done = 1, wanted_done_at = ?, "
+                "updated_at = ? WHERE id = ?",
+                (timestamp, timestamp, vehicle_id),
+            )
+        else:
+            self.db.execute(
+                "UPDATE vehicles SET wanted_done = 0, wanted_done_at = NULL, "
+                "updated_at = ? WHERE id = ?",
+                (timestamp, vehicle_id),
+            )
+        self.db.commit()
+        return self.get_vehicle(vehicle_id)
+
+    def reorder_wishlist(self, ordered_ids: list[int]) -> None:
+        """Persist a manual order for the wishlist cards.
+
+        IDs that are not wanted (or are omitted) stay at the end in their
+        previous relative order, so reordering a filtered subset never loses
+        cards from the full list.
+        """
+        unique: list[int] = []
+        seen: set[int] = set()
+        for raw_id in ordered_ids:
+            vehicle_id = int(raw_id)
+            if vehicle_id not in seen:
+                seen.add(vehicle_id)
+                unique.append(vehicle_id)
+        current = [
+            int(row["id"])
+            for row in self.db.query(
+                "SELECT id FROM vehicles WHERE is_wanted = 1 "
+                "ORDER BY wanted_order, py_lower(fleet_number), id"
+            )
+        ]
+        wanted_ids = set(current)
+        ordered = [vehicle_id for vehicle_id in unique if vehicle_id in wanted_ids]
+        ordered.extend(vehicle_id for vehicle_id in current if vehicle_id not in seen)
+        timestamp = now_iso()
+        self.db.executemany(
+            "UPDATE vehicles SET wanted_order = ?, updated_at = ? WHERE id = ?",
+            [
+                (index, timestamp, vehicle_id)
+                for index, vehicle_id in enumerate(ordered)
+            ],
+        )
+        self.db.commit()
+
     def wishlist_counts(self) -> dict[str, int]:
         """Counts of wanted cards: total, still to photograph, and done."""
         r = self.db.query_one(
             "SELECT COUNT(*) AS total, "
-            "  COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM vehicle_photos vp "
-            "    WHERE vp.vehicle_id = v.id) THEN 1 ELSE 0 END), 0) AS done "
+            "  COALESCE(SUM(CASE WHEN v.wanted_done = 1 THEN 1 ELSE 0 END), 0) "
+            "    AS done "
             "FROM vehicles v WHERE v.is_wanted = 1"
         )
         total = int(r["total"]) if r else 0
@@ -1357,6 +1444,13 @@ def _row_to_vehicle(r: sqlite3.Row) -> Vehicle:
         vehicle_type=r["vehicle_type"] if "vehicle_type" in keys else None,
         is_wanted=bool(r["is_wanted"]) if "is_wanted" in keys else False,
         wanted_at=r["wanted_at"] if "wanted_at" in keys else None,
+        wanted_done=bool(r["wanted_done"]) if "wanted_done" in keys else False,
+        wanted_done_at=(
+            r["wanted_done_at"] if "wanted_done_at" in keys else None
+        ),
+        wanted_order=(
+            int(r["wanted_order"]) if "wanted_order" in keys else 0
+        ),
     )
 
 

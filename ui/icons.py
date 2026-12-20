@@ -468,6 +468,41 @@ def grid_large_icon(color: Optional[str] = None) -> QIcon:
 
 
 @lru_cache(maxsize=None)
+def _list_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        for row in range(3):
+            y = 6.0 + row * 6.0
+            p.drawEllipse(QRectF(4.0, y - 1.1, 2.2, 2.2))
+            p.drawLine(QPointF(9.0, y), QPointF(20.0, y))
+
+    return _render(draw, color, stroke=1.65)
+
+
+def list_icon(color: Optional[str] = None) -> QIcon:
+    return _list_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
+def _drag_handle_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(color))
+        for row in range(3):
+            for col in range(2):
+                p.drawEllipse(
+                    QRectF(8.5 + col * 5.0, 6.5 + row * 4.4, 2.2, 2.2)
+                )
+        p.restore()
+
+    return _render(draw, color)
+
+
+def drag_handle_icon(color: Optional[str] = None) -> QIcon:
+    return _drag_handle_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
 def _sun_cached(color: str) -> QIcon:
     import math
 

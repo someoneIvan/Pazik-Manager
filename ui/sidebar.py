@@ -533,7 +533,9 @@ class Sidebar(GlassSurface):
         tooltip = f"{group} · {vehicle.photo_count} фото"
         if vehicle.is_wanted:
             tooltip += (
-                " · снято" if vehicle.photo_count else " · хочу сфотографировать"
+                " · снято"
+                if vehicle.is_photographed
+                else " · хочу сфотографировать"
             )
         return tooltip
 
