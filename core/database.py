@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .models import VEHICLE_TYPES
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -133,6 +133,8 @@ CREATE TABLE IF NOT EXISTS vehicles (
     city            TEXT,
     city_confirmed  INTEGER NOT NULL DEFAULT 0,
     notes           TEXT,
+    is_wanted       INTEGER NOT NULL DEFAULT 0,  -- in the «хочу сфотографировать» list
+    wanted_at       TEXT,                         -- when it was added to that list
     created_at      TEXT NOT NULL,
     updated_at      TEXT
 );
@@ -148,6 +150,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_vehicles_unique
     );
 CREATE INDEX IF NOT EXISTS idx_vehicles_depot ON vehicles(depot_id);
 CREATE INDEX IF NOT EXISTS idx_vehicles_model ON vehicles(model_id);
+CREATE INDEX IF NOT EXISTS idx_vehicles_wanted ON vehicles(is_wanted, wanted_at);
 
 -- Historic fleet numbers (renumbering): the tram photographed as "0314" in
 -- 2008 and as "5314" today is one card with two validity periods.
@@ -326,6 +329,25 @@ class Database:
                 self.conn.execute(
                     "ALTER TABLE photos ADD COLUMN orientation INTEGER"
                 )
+
+        # v7: a personal «want to photograph» flag on the very same vehicle
+        # cards that photos are linked to.  No second vehicle database: a
+        # wishlist entry is a vehicle, and photo links make it «снято».
+        if from_version <= 6 < to_version:
+            columns = {
+                row[1]
+                for row in self.conn.execute("PRAGMA table_info(vehicles)").fetchall()
+            }
+            if "is_wanted" not in columns:
+                self.conn.execute(
+                    "ALTER TABLE vehicles ADD COLUMN is_wanted INTEGER NOT NULL DEFAULT 0"
+                )
+            if "wanted_at" not in columns:
+                self.conn.execute("ALTER TABLE vehicles ADD COLUMN wanted_at TEXT")
+            self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_vehicles_wanted "
+                "ON vehicles(is_wanted, wanted_at)"
+            )
 
     def _seed_builtin_categories(self) -> None:
         with self._lock:

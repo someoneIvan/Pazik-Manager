@@ -81,6 +81,7 @@ from .theme import (
     theme_manager,
 )
 from .viewer import ImageViewer
+from .wishlist_view import WishlistView
 from .workers import ScanWorker, WingetInstallWorker
 
 log = logging.getLogger(__name__)
@@ -161,6 +162,9 @@ class MainWindow(QMainWindow):
         self.sidebar.add_vehicle_requested.connect(self.add_vehicle_card)
         self.sidebar.edit_vehicle_requested.connect(self.edit_vehicle_card)
         self.sidebar.delete_vehicle_requested.connect(self.delete_vehicle_card)
+        self.sidebar.set_vehicle_wanted_requested.connect(
+            self._set_vehicle_wanted
+        )
         self.sidebar.rescan_library_requested.connect(self.rescan_library)
         self.sidebar.open_library_requested.connect(self.open_library)
         self.sidebar.relocate_library_requested.connect(self.relocate_library)
@@ -248,6 +252,13 @@ class MainWindow(QMainWindow):
         self.map_view.explorer_requested.connect(self._show_in_explorer_by_id)
         self.map_view.map.view_changed.connect(self._on_map_view_moved)
 
+        # Personal «Хочу сфотографировать» list over the shared vehicle cards.
+        self.wishlist_view = WishlistView(self.catalog)
+        self.wishlist_view.add_requested.connect(self.add_wanted_vehicle)
+        self.wishlist_view.edit_requested.connect(self.edit_vehicle_card)
+        self.wishlist_view.photos_requested.connect(self._show_vehicle_photos)
+        self.wishlist_view.changed.connect(self._on_wishlist_changed)
+
         # --- right column: filters over photo info ------------------------
         self.filters = FilterPanel()
         self.filters.changed.connect(self._schedule_refresh)
@@ -292,6 +303,7 @@ class MainWindow(QMainWindow):
         self.center_stack = QStackedWidget()
         self.center_stack.addWidget(gallery_page)
         self.center_stack.addWidget(self.map_view)
+        self.center_stack.addWidget(self.wishlist_view)
         self._page_transition = FadeTransition(self)
         center_l.addWidget(self.center_stack, 1)
 
@@ -424,6 +436,13 @@ class MainWindow(QMainWindow):
         view_menu.addAction(
             self._action("Карта фотографий", self._show_map_section, QKeySequence("Ctrl+M"))
         )
+        view_menu.addAction(
+            self._action(
+                "Хочу сфотографировать",
+                self._show_wishlist_section,
+                QKeySequence("Ctrl+Shift+W"),
+            )
+        )
         view_menu.addSeparator()
 
         self._sidebar_toggle = self._action("Левая панель", self.sidebar.setVisible)
@@ -461,6 +480,9 @@ class MainWindow(QMainWindow):
         manage_menu.addSeparator()
         manage_menu.addAction(
             self._action("Новая карточка техники…", self.add_vehicle_card)
+        )
+        manage_menu.addAction(
+            self._action("Новая цель для съёмки…", self.add_wanted_vehicle)
         )
         manage_menu.addAction(
             self._action(
@@ -823,6 +845,9 @@ class MainWindow(QMainWindow):
         dialog.exec()
         if dialog.changed:
             self.sidebar.reload(keep_selection=True)
+            self.wishlist_view.reload()
+            if self._section == "wishlist":
+                self._refresh_gallery()
             if self.gallery.selected_photo_id() is not None:
                 self._on_photo_selected(self.gallery.selected_photo_id())
 
@@ -832,16 +857,73 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             if dialog.vehicle is not None:
                 self.sidebar.upsert_vehicle(dialog.vehicle)
+                self.sidebar.update_wishlist_count()
+                self.wishlist_view.reload()
                 self.statusBar().showMessage(
                     f"Карточка сохранена: {vehicle_label(dialog.vehicle)}", 5000
                 )
+                if self._section == "wishlist":
+                    self._refresh_gallery()
+
+    def add_wanted_vehicle(self) -> None:
+        """Create a shared vehicle card already flagged for the wishlist."""
+        dialog = VehicleCardDialog(self.catalog, parent=self, wanted=True)
+        if dialog.exec() and dialog.vehicle is not None:
+            vehicle = dialog.vehicle
+            self.sidebar.upsert_vehicle(vehicle)
+            self.sidebar.update_wishlist_count()
+            self.wishlist_view.reload()
+            self.statusBar().showMessage(
+                f"Добавлено в список желаемого: {vehicle_label(vehicle)}", 5000
+            )
+            self._show_wishlist_section()
 
     def edit_vehicle_card(self, vehicle_id: int) -> None:
         vehicle = self.catalog.get_vehicle(vehicle_id)
         dialog = VehicleCardDialog(self.catalog, vehicle, self)
         if dialog.exec():
             self.sidebar.reload(keep_selection=True)
+            self.wishlist_view.reload()
             self.photo_info.refresh_vehicles()
+            if self._section == "wishlist":
+                self._refresh_gallery()
+
+    def _set_vehicle_wanted(self, vehicle_id: int, wanted: bool) -> None:
+        vehicle = self.catalog.get_vehicle(vehicle_id)
+        if vehicle.is_wanted == wanted:
+            return
+        saved = self.catalog.set_vehicle_wanted(vehicle_id, wanted)
+        self.sidebar.reload(keep_selection=True)
+        self.wishlist_view.reload()
+        self.photo_info.refresh_vehicles()
+        if self._section == "wishlist":
+            self._refresh_gallery()
+        message = (
+            f"Добавлено в список желаемого: {vehicle_label(saved)}"
+            if wanted
+            else f"Убрано из списка желаемого: {vehicle_label(saved)}"
+        )
+        self.statusBar().showMessage(message, 5000)
+
+    def _on_wishlist_changed(self) -> None:
+        """The wishlist view removed a goal; keep navigation counters in sync."""
+        self.sidebar.reload(keep_selection=True)
+        self.photo_info.refresh_vehicles()
+        if self._section == "wishlist":
+            self._refresh_gallery()
+        self.statusBar().showMessage("Список желаемого обновлён", 4000)
+
+    def _show_vehicle_photos(self, vehicle_id: int) -> None:
+        """Switch from a photographed goal to its photos in the gallery."""
+        vehicle = self.catalog.get_vehicle(vehicle_id)
+        if vehicle.photo_count == 0:
+            self.statusBar().showMessage(
+                "У этой единицы техники пока нет привязанных фотографий", 5000
+            )
+            return
+        self._on_vehicle_selected(vehicle_id)
+        self.sidebar.select_vehicle(vehicle_id)
+        self._refresh_gallery()
 
     def delete_vehicle_card(self, vehicle_id: int) -> None:
         vehicle = self.catalog.get_vehicle(vehicle_id)
@@ -861,6 +943,7 @@ class MainWindow(QMainWindow):
             self._on_section_selected("all")
             self.sidebar.select_section("all")
         self.sidebar.reload(keep_selection=True)
+        self.wishlist_view.reload()
         self._refresh_gallery()
         if self.gallery.selected_photo_id() is not None:
             self._on_photo_selected(self.gallery.selected_photo_id())
@@ -885,7 +968,9 @@ class MainWindow(QMainWindow):
         missing_ids = self.sidebar.update_vehicle_counts(changed_ids)
         if missing_ids:
             self.sidebar.reload(keep_selection=True)
-        if self._vehicle_id in changed_ids:
+        self.sidebar.update_wishlist_count()
+        self.wishlist_view.reload()
+        if self._vehicle_id in changed_ids or self._section == "wishlist":
             self._refresh_gallery()
 
     def _about(self) -> None:
@@ -984,6 +1069,9 @@ class MainWindow(QMainWindow):
         A plain library/«Все фотографии» view is *not* filtered: a rescan
         there must still walk the folders to discover new files.
         """
+        if self._section == "wishlist":
+            # Photo filters/search do not apply to the wishlist workspace.
+            return False
         return bool(
             self._search_text
             or self._tag_id is not None
@@ -1246,6 +1334,16 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         self._refresh_timer.stop()
+        if self._section == "wishlist":
+            self.wishlist_view.reload()
+            self._set_center_page("wishlist")
+            counts = self.catalog.wishlist_counts()
+            self.count_label.setText(
+                f"Хочу снять: {counts['pending']} из {counts['total']}"
+            )
+            if not self._is_scanning():
+                self.rescan_btn.setToolTip(self._rescan_tooltip())
+            return
         photos = self.catalog.search(self._current_query())
         self._photos = photos
         self._photos_by_id = {photo.id: photo for photo in photos}
@@ -1269,11 +1367,16 @@ class MainWindow(QMainWindow):
             self.rescan_btn.setToolTip(self._rescan_tooltip())
 
     def _set_center_page(self, page: str) -> None:
-        """Switch the central area between the thumbnail grid and the map."""
+        """Switch the central area between gallery, map and wishlist."""
         if page == "map":
             target = self.map_view
+        elif page == "wishlist":
+            target = self.wishlist_view
         else:
             target = self.center_stack.widget(0)
+        # The wishlist has its own search and controls; the photo search/zoom
+        # toolbar would duplicate and compete with them.
+        self.top_bar.setVisible(page != "wishlist")
         if self.center_stack.currentWidget() is target:
             return
         self.center_stack.setCurrentWidget(target)
@@ -1283,6 +1386,13 @@ class MainWindow(QMainWindow):
         self.sidebar.select_section("map")
         if self._section != "map":
             self._on_section_selected("map")
+
+    def _show_wishlist_section(self) -> None:
+        self.sidebar.select_section("wishlist")
+        if self._section != "wishlist":
+            self._on_section_selected("wishlist")
+        else:
+            self._refresh_gallery()
 
     def _on_map_view_moved(self, *_args) -> None:
         pass

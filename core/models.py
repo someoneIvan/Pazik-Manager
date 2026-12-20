@@ -79,6 +79,24 @@ VEHICLE_TYPES: tuple[str, ...] = (
     "other",
 )
 
+#: Russian captions for the transport-type vocabulary above.  Kept next to
+#: the canonical keys so new core/UI features use one shared vocabulary.
+VEHICLE_TYPE_LABELS: dict[str, str] = {
+    "bus": "Автобус",
+    "tram": "Трамвай",
+    "trolleybus": "Троллейбус",
+    "metro": "Метро",
+    "train": "Поезд",
+    "train_suburban": "Электричка",
+    "train_long_distance": "Поезд дальнего следования",
+    "monorail": "Монорельс",
+    "funicular": "Фуникулёр",
+    "cable_car": "Канатная дорога",
+    "water": "Водный транспорт",
+    "other": "Другой транспорт",
+}
+
+
 def is_supported(filename: str) -> bool:
     """Return ``True`` if *filename* has a supported photo extension."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
@@ -234,6 +252,18 @@ class Vehicle:
     photo_count: int = 0
     #: Role of the vehicle on a photo; set only by ``get_photo_vehicles``.
     photo_role: Optional[str] = None
+    #: Transport type of the linked model (uses :data:`VEHICLE_TYPES`).
+    vehicle_type: Optional[str] = None
+    #: The card is in the personal «Хочу сфотографировать» list.  It is the
+    #: same vehicle row that photos reference, not a copy in another table.
+    is_wanted: bool = False
+    #: When the card was added to the wishlist (ISO timestamp or ``None``).
+    wanted_at: Optional[str] = None
+
+    @property
+    def is_photographed(self) -> bool:
+        """A wishlist goal is achieved as soon as a photo is linked to it."""
+        return self.photo_count > 0
 
 
 @dataclass

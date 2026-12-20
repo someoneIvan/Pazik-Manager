@@ -368,6 +368,12 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     chip_remove_hover_fg = palette.danger
     search_bg = palette.input_bg
     search_focus_bg = palette.input_focus_bg
+    wish_accent_bg = _rgba(palette.accent_rgb, 0.15 if is_dark else 0.09)
+    wish_pending_bg = _rgba(_hex_rgb(palette.amber), 0.16 if is_dark else 0.13)
+    wish_done_bg = _rgba(_hex_rgb(palette.success), 0.16 if is_dark else 0.12)
+    wish_done_border = _rgba(
+        _hex_rgb(palette.success), 0.38 if is_dark else 0.30
+    )
 
     accent_focus_ring = palette.selection
 
@@ -418,6 +424,79 @@ QFrame#PanelDivider {{
     border: none;
     min-height: 1px;
     max-height: 1px;
+}}
+
+/* ---- «Хочу сфотографировать»: personal photo-wishlist ---------------- */
+QWidget#WishlistView {{
+    background-color: {palette.canvas_bg};
+}}
+
+QFrame#WishHero {{
+    background-color: {card_bg};
+    border: 1px solid {palette.border_subtle};
+    border-radius: 14px;
+}}
+
+QFrame#WishIconBadge {{
+    background-color: {wish_accent_bg};
+    border: 1px solid {_rgba(palette.accent_rgb, 0.24)};
+    border-radius: 14px;
+}}
+
+QFrame#WishCard {{
+    background-color: {card_bg};
+    border: 1px solid {palette.border_subtle};
+    border-radius: {RADIUS_CARD}px;
+}}
+
+QFrame#WishCard:hover {{
+    background-color: {palette.card_hover};
+    border-color: {palette.border};
+}}
+
+QFrame#WishCard[done="true"] {{
+    border-color: {wish_done_border};
+}}
+
+QPushButton#WishStatButton {{
+    background-color: {card_bg};
+    border: 1px solid {palette.border_subtle};
+    border-radius: {RADIUS_CARD}px;
+    padding: 0px;
+    text-align: left;
+}}
+
+QPushButton#WishStatButton:hover {{
+    background-color: {palette.card_hover};
+    border-color: {palette.border};
+}}
+
+QPushButton#WishStatButton:focus {{
+    border-color: {accent_focus_ring};
+}}
+
+QPushButton#WishStatButton:checked {{
+    background-color: {wish_accent_bg};
+    border: 1px solid {palette.accent};
+}}
+
+QPushButton#WishLink {{
+    background-color: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 3px 8px;
+    color: {palette.accent};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
+}}
+
+QPushButton#WishLink:hover {{
+    background-color: {wish_accent_bg};
+    color: {palette.selection};
+}}
+
+QPushButton#WishLink:pressed {{
+    background-color: {ghost_pressed};
 }}
 
 /* ---- Map overlays ---------------------------------------------------- */
@@ -1268,6 +1347,83 @@ QLabel#DialogTitle {{
     font-size: {FONT_PX_2XL}px;
     font-weight: 600;
     color: {palette.text_strong};
+}}
+
+QLabel#WishlistTitle {{
+    font-size: 22px;
+    font-weight: 600;
+    color: {palette.text_strong};
+}}
+
+QLabel#WishStatValue {{
+    background: transparent;
+    font-size: 24px;
+    font-weight: 600;
+    color: {palette.text_strong};
+}}
+
+QLabel#WishStatValue[tone="pending"] {{
+    color: {palette.amber};
+}}
+
+QLabel#WishStatValue[tone="done"] {{
+    color: {palette.success};
+}}
+
+QLabel#WishStatCaption {{
+    background: transparent;
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
+}}
+
+QLabel#WishNumber {{
+    color: {palette.text_strong};
+    font-size: 18px;
+    font-weight: 600;
+}}
+
+QLabel#WishModel {{
+    color: {palette.text};
+    font-size: {FONT_PX_BASE_SM}px;
+    font-weight: 500;
+}}
+
+QLabel#WishMeta {{
+    color: {palette.muted};
+    font-size: {FONT_PX_XS}px;
+}}
+
+QLabel#WishNote {{
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+}}
+
+QLabel#WishNoteSpacer {{
+    min-height: 15px;
+}}
+
+QLabel#WishStatus {{
+    border-radius: 9px;
+    padding: 3px 9px;
+    font-size: {FONT_PX_2XS}px;
+    font-weight: 600;
+}}
+
+QLabel#WishStatus[state="pending"] {{
+    background-color: {wish_pending_bg};
+    color: {palette.amber};
+}}
+
+QLabel#WishStatus[state="done"] {{
+    background-color: {wish_done_bg};
+    color: {palette.success};
+}}
+
+QLabel#WishEmptyTitle {{
+    color: {palette.text_strong};
+    font-size: 17px;
+    font-weight: 600;
 }}
 
 QLabel#ErrorText {{

@@ -157,6 +157,7 @@ class Sidebar(GlassSurface):
     add_vehicle_requested = pyqtSignal()
     edit_vehicle_requested = pyqtSignal(int)
     delete_vehicle_requested = pyqtSignal(int)
+    set_vehicle_wanted_requested = pyqtSignal(int, bool)
     rescan_library_requested = pyqtSignal(int)
     open_library_requested = pyqtSignal(int)
     relocate_library_requested = pyqtSignal(int)
@@ -326,6 +327,14 @@ class Sidebar(GlassSurface):
                     "Все фотографии с координатами на карте",
                 ),
                 (
+                    "wishlist",
+                    "Хочу снять",
+                    icons.target_icon(
+                        pal.accent if counts.get("wishlist") else pal.muted
+                    ),
+                    "Транспорт, который хочется сфотографировать",
+                ),
+                (
                     "untagged",
                     "Без тегов",
                     icons.untagged_icon(pal.muted),
@@ -455,7 +464,7 @@ class Sidebar(GlassSurface):
                             label,
                             payload=(KIND_VEHICLE, vehicle.id),
                             count=vehicle.photo_count,
-                            tooltip=f"{key} · {vehicle.photo_count} фото",
+                            tooltip=self._vehicle_tooltip(vehicle, key),
                         )
                         self._vehicle_items[vehicle.id] = item
             elif not searching:
@@ -500,10 +509,33 @@ class Sidebar(GlassSurface):
             item.setText(1, str(count))
             parent = item.parent()
             group = parent.text(0) if parent is not None else ""
-            tooltip = f"{group} · {count} фото"
+            vehicle = self.catalog.get_vehicle(vehicle_id)
+            tooltip = self._vehicle_tooltip(vehicle, group)
             item.setToolTip(0, tooltip)
             item.setToolTip(1, tooltip)
         return ids - self._vehicle_items.keys()
+
+    def update_wishlist_count(self) -> None:
+        """Refresh the pending-goals counter after photo links or card edits."""
+        item = self._quick_items.get("wishlist")
+        if item is None:
+            return
+        counts = self.catalog.wishlist_counts()
+        pending = counts.get("pending", 0)
+        item.setText(1, str(pending))
+        pal = theme_manager().palette
+        item.setIcon(
+            0, icons.target_icon(pal.accent if pending else pal.muted)
+        )
+
+    @staticmethod
+    def _vehicle_tooltip(vehicle, group: str) -> str:
+        tooltip = f"{group} · {vehicle.photo_count} фото"
+        if vehicle.is_wanted:
+            tooltip += (
+                " · снято" if vehicle.photo_count else " · хочу сфотографировать"
+            )
+        return tooltip
 
     def update_tag_counts(self, tag_ids) -> None:
         counts, untagged = self.catalog.tag_change_counts(tag_ids)
@@ -636,7 +668,7 @@ class Sidebar(GlassSurface):
             item.setTextAlignment(
                 1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
-            tooltip = f"{key} · {vehicle.photo_count} фото"
+            tooltip = self._vehicle_tooltip(vehicle, key)
             item.setToolTip(0, tooltip)
             item.setToolTip(1, tooltip)
             self._vehicle_items[vehicle.id] = item
@@ -897,6 +929,27 @@ class Sidebar(GlassSurface):
     def select_section(self, key: str) -> None:
         self._restore_selection((KIND_SECTION, key))
 
+    def select_vehicle(self, vehicle_id: int) -> bool:
+        """Select a vehicle card in the tree, clearing a hiding search first."""
+        if self._search_text:
+            visible_ids = {
+                vehicle.id
+                for vehicle in self.catalog.list_vehicles(text=self._search_text)
+            }
+            if vehicle_id not in visible_ids:
+                self.search.blockSignals(True)
+                self.search.clear()
+                self.search.blockSignals(False)
+                self._clear_search_action.setVisible(False)
+                self._search_text = ""
+                self.reload()
+        item = self._vehicle_items.get(vehicle_id)
+        if item is None:
+            return False
+        self.tree.setCurrentItem(item)
+        self.tree.scrollToItem(item)
+        return True
+
     # -- expand / collapse -------------------------------------------------
     def _on_item_expanded(self, item: QTreeWidgetItem) -> None:
         if self._rebuilding:
@@ -929,16 +982,29 @@ class Sidebar(GlassSurface):
             return
         if data[0] == KIND_VEHICLE:
             vehicle_id = int(data[1])
+            vehicle = self.catalog.get_vehicle(vehicle_id)
             menu = QMenu(self)
             edit_card = QAction("Открыть карточку…", menu)
             edit_card.triggered.connect(
                 lambda: self.edit_vehicle_requested.emit(vehicle_id)
+            )
+            wanted = QAction(
+                "Убрать из списка желаемого"
+                if vehicle.is_wanted
+                else "Хочу сфотографировать",
+                menu,
+            )
+            wanted.triggered.connect(
+                lambda: self.set_vehicle_wanted_requested.emit(
+                    vehicle_id, not vehicle.is_wanted
+                )
             )
             delete_card = QAction("Удалить карточку…", menu)
             delete_card.triggered.connect(
                 lambda: self.delete_vehicle_requested.emit(vehicle_id)
             )
             menu.addAction(edit_card)
+            menu.addAction(wanted)
             menu.addSeparator()
             menu.addAction(delete_card)
             menu.exec(self.tree.mapToGlobal(pos))

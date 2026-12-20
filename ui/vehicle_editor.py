@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -82,6 +83,8 @@ class VehicleCardDialog(_ThemedDialog):
         catalog: Catalog,
         vehicle: Optional[Vehicle] = None,
         parent: Optional[QWidget] = None,
+        *,
+        wanted: bool = False,
     ):
         super().__init__(parent)
         self.catalog = catalog
@@ -148,6 +151,10 @@ class VehicleCardDialog(_ThemedDialog):
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
         self.model_combo.setMinimumHeight(36)
+        self.model_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.model_combo.setMinimumContentsLength(12)
         self.model_combo.addItem("— без модели —", None)
         self._model_names: dict[str, int] = {}
         for model in catalog.list_vehicle_models():
@@ -167,6 +174,10 @@ class VehicleCardDialog(_ThemedDialog):
         self.depot_combo = QComboBox()
         self.depot_combo.setEditable(True)
         self.depot_combo.setMinimumHeight(36)
+        self.depot_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.depot_combo.setMinimumContentsLength(12)
         self.depot_combo.addItem("— без парка —", None)
         self._depot_names: dict[str, int] = {}
         for depot in catalog.list_depots():
@@ -181,7 +192,12 @@ class VehicleCardDialog(_ThemedDialog):
             index = self.depot_combo.findData(vehicle.depot_id)
             if index >= 0:
                 self.depot_combo.setCurrentIndex(index)
-        form.addLayout(_field("Парк / предприятие", self.depot_combo), 1, 0)
+        form.addLayout(
+            _field("Парк / предприятие", self.depot_combo),
+            1,
+            0,
+            alignment=Qt.AlignmentFlag.AlignTop,
+        )
 
         city_widget = QWidget()
         city_layout = QVBoxLayout(city_widget)
@@ -197,7 +213,12 @@ class VehicleCardDialog(_ThemedDialog):
         )
         self.city_confirmed.setChecked(bool(vehicle and vehicle.city_confirmed))
         city_layout.addWidget(self.city_confirmed)
-        form.addLayout(_field("Город", city_widget), 1, 1)
+        form.addLayout(
+            _field("Город", city_widget),
+            1,
+            1,
+            alignment=Qt.AlignmentFlag.AlignTop,
+        )
 
         self.notes = QPlainTextEdit(vehicle.notes or "" if vehicle else "")
         self.notes.setPlaceholderText("Особенности, модернизации, источники…")
@@ -205,6 +226,23 @@ class VehicleCardDialog(_ThemedDialog):
         self.notes.setMaximumHeight(96)
         form.addLayout(_field("Заметки", self.notes), 2, 0, 1, 2)
         main_layout.addLayout(form)
+
+        self.wanted = QCheckBox("Хочу сфотографировать")
+        self.wanted.setChecked(vehicle.is_wanted if vehicle is not None else wanted)
+        self.wanted.setToolTip(
+            "Добавить эту карточку в личный список целей для съёмки"
+        )
+        main_layout.addWidget(self.wanted)
+        wanted_hint = QLabel(
+            "Та же карточка, что и для фотографий. После привязки снимка "
+            "цель автоматически станет снятой."
+        )
+        wanted_hint.setObjectName("MutedSmall")
+        wanted_hint.setWordWrap(True)
+        wanted_hint.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        main_layout.addWidget(wanted_hint)
         content_layout.addWidget(main_card)
 
         history_card, history_layout = _card(
@@ -390,10 +428,18 @@ class VehicleCardDialog(_ThemedDialog):
             city_confirmed=self.city_confirmed.isChecked(),
             notes=self.notes.toPlainText().strip() or None,
         )
+        wanted = self.wanted.isChecked()
         if self.vehicle is None:
-            self.vehicle = self.catalog.create_vehicle(**fields)
+            self.vehicle = self.catalog.create_vehicle(**fields, wanted=wanted)
         else:
+            was_wanted = self.vehicle.is_wanted
             self.catalog.update_vehicle(self.vehicle.id, **fields)
+            if wanted != was_wanted:
+                self.vehicle = self.catalog.set_vehicle_wanted(
+                    self.vehicle.id, wanted
+                )
+            else:
+                self.vehicle = self.catalog.get_vehicle(self.vehicle.id)
 
         for number_id in self._removed_number_ids:
             self.catalog.delete_vehicle_number(number_id)
@@ -713,7 +759,14 @@ class VehicleAssignDialog(_ThemedDialog):
                 checkbox = QCheckBox(vehicle_label(vehicle))
                 checkbox.setObjectName("VehicleChoice")
                 checkbox.setChecked(vehicle.id in self._checked)
-                checkbox.setToolTip(f"{key}\n{vehicle.photo_count} фото")
+                tooltip = f"{key}\n{vehicle.photo_count} фото"
+                if vehicle.is_wanted:
+                    tooltip += (
+                        "\nВ списке желаемого · снято"
+                        if vehicle.photo_count
+                        else "\nВ списке желаемого"
+                    )
+                checkbox.setToolTip(tooltip)
                 checkbox.toggled.connect(self._update_selection_ui)
                 self._checks[vehicle.id] = checkbox
                 inner.addWidget(checkbox)

@@ -665,6 +665,37 @@ def external_icon(color: Optional[str] = None) -> QIcon:
 
 
 @lru_cache(maxsize=None)
+def _target_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        # Crosshair target: the personal «want to photograph» goal.
+        p.drawEllipse(QRectF(4.0, 4.0, 16.0, 16.0))
+        p.drawEllipse(QRectF(8.4, 8.4, 7.2, 7.2))
+        for start, end in (
+            (QPointF(12.0, 2.6), QPointF(12.0, 5.4)),
+            (QPointF(12.0, 18.6), QPointF(12.0, 21.4)),
+            (QPointF(2.6, 12.0), QPointF(5.4, 12.0)),
+            (QPointF(18.6, 12.0), QPointF(21.4, 12.0)),
+        ):
+            p.drawLine(start, end)
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QRectF(10.4, 10.4, 3.2, 3.2))
+        p.restore()
+
+    return _render(draw, color, stroke=1.65)
+
+
+def target_icon(color: Optional[str] = None) -> QIcon:
+    return _target_cached(_resolve(color, "muted"))
+
+
+def wishlist_icon(color: Optional[str] = None) -> QIcon:
+    """Alias with a feature-oriented name for the navigation tree."""
+    return _target_cached(_resolve(color, "muted"))
+
+
+@lru_cache(maxsize=None)
 def dot_icon(color: str) -> QIcon:
     """Filled colour dot used as a tag/category bullet."""
     pixmap = QPixmap(_SIZE, _SIZE)

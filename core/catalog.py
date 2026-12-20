@@ -304,16 +304,22 @@ class Catalog:
             "    AS located_count, "
             "  COALESCE(SUM(CASE WHEN NOT EXISTS ("
             "    SELECT 1 FROM photo_tags pt WHERE pt.photo_id = p.id"
-            "  ) THEN 1 ELSE 0 END), 0) AS untagged_count "
+            "  ) THEN 1 ELSE 0 END), 0) AS untagged_count, "
+            "  (SELECT COUNT(*) FROM vehicles v WHERE v.is_wanted = 1 "
+            "    AND NOT EXISTS (SELECT 1 FROM vehicle_photos vp "
+            "      WHERE vp.vehicle_id = v.id)) AS wishlist_count "
             "FROM photos p"
         )
         if not r:
-            return {"all": 0, "map": 0, "untagged": 0, "missing": 0}
+            return {
+                "all": 0, "map": 0, "untagged": 0, "missing": 0, "wishlist": 0
+            }
         return {
             "all": int(r["all_count"]),
             "map": int(r["located_count"]),
             "untagged": int(r["untagged_count"]),
             "missing": int(r["missing_count"]),
+            "wishlist": int(r["wishlist_count"]),
         }
 
     def search(self, query: PhotoQuery) -> list[Photo]:
@@ -968,7 +974,14 @@ class Catalog:
         city: str | None = None,
         city_confirmed: bool = False,
         notes: str | None = None,
+        wanted: bool = False,
     ) -> Vehicle:
+        """Create (or reuse) a vehicle card.
+
+        With ``wanted=True`` the card is also placed in the personal «Хочу
+        сфотографировать» list.  This is a flag on the same vehicle row that
+        photos are linked to — an already existing card is reused, not copied.
+        """
         fleet_number = fleet_number.strip()
         if not fleet_number:
             raise ValueError("fleet number must not be empty")
@@ -985,20 +998,27 @@ class Catalog:
             ),
         )
         if existing:
-            return self.get_vehicle(int(existing["id"]))
+            vehicle_id = int(existing["id"])
+            if wanted:
+                return self.set_vehicle_wanted(vehicle_id, True)
+            return self.get_vehicle(vehicle_id)
+        timestamp = now_iso()
         cur = self.db.execute(
             "INSERT INTO vehicles(model_id, depot_id, fleet_number, city, "
-            "city_confirmed, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "city_confirmed, notes, is_wanted, wanted_at, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 model_id, depot_id, fleet_number, city,
-                1 if city_confirmed else 0, notes, now_iso(),
+                1 if city_confirmed else 0, notes,
+                1 if wanted else 0, timestamp if wanted else None, timestamp,
             ),
         )
         self.db.commit()
         return self.get_vehicle(int(cur.lastrowid))
 
     _VEHICLE_SELECT = (
-        "SELECT v.*, m.name AS model_name, d.name AS depot_name, "
+        "SELECT v.*, m.name AS model_name, m.vehicle_type AS vehicle_type, "
+        "  d.name AS depot_name, "
         "  (SELECT COUNT(*) FROM vehicle_photos vp WHERE vp.vehicle_id = v.id) "
         "    AS photo_count "
         "FROM vehicles v "
@@ -1017,9 +1037,16 @@ class Catalog:
         depot_id: int | None = None,
         model_id: int | None = None,
         text: str | None = None,
+        *,
+        wanted: bool | None = None,
+        photographed: bool | None = None,
     ) -> list[Vehicle]:
         """List vehicle cards filtered by depot/model or a free-text search over
         current and historic numbers, model, depot, group and city.
+
+        ``wanted=True`` limits the result to the «Хочу сфотографировать» list;
+        ``photographed=False/True`` keeps goals without / with linked photos.
+        These filters share the very same vehicle rows photos are linked to.
         """
         where: list[str] = []
         params: list = []
@@ -1029,6 +1056,15 @@ class Catalog:
         if model_id is not None:
             where.append("v.model_id = ?")
             params.append(model_id)
+        if wanted is not None:
+            where.append("v.is_wanted = ?")
+            params.append(1 if wanted else 0)
+        if photographed is not None:
+            exists = (
+                "EXISTS (SELECT 1 FROM vehicle_photos vp "
+                "WHERE vp.vehicle_id = v.id)"
+            )
+            where.append(exists if photographed else f"NOT {exists}")
         if text and text.strip():
             needle = f"%{text.strip().lower()}%"
             where.append(
@@ -1036,16 +1072,55 @@ class Catalog:
                 "py_lower(v.fleet_number) LIKE ? OR "
                 "py_lower(v.city) LIKE ? OR py_lower(m.name) LIKE ? OR "
                 "py_lower(d.name) LIKE ? OR py_lower(d.group_name) LIKE ? OR "
+                "py_lower(v.notes) LIKE ? OR "
                 "EXISTS (SELECT 1 FROM vehicle_numbers vn "
                 "WHERE vn.vehicle_id = v.id AND py_lower(vn.fleet_number) LIKE ?)"
                 ")"
             )
-            params.extend([needle] * 6)
+            params.extend([needle] * 7)
         sql = self._VEHICLE_SELECT
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY v.fleet_number"
         return [_row_to_vehicle(r) for r in self.db.query(sql, tuple(params))]
+
+    def set_vehicle_wanted(self, vehicle_id: int, wanted: bool) -> Vehicle:
+        """Add a vehicle card to / remove it from the photo-wishlist.
+
+        Removing the flag never removes the card, its history or its photo
+        links; adding an already wanted card is a no-op that keeps its
+        original placement date.  Returns the fresh card.
+        """
+        vehicle = self.get_vehicle(vehicle_id)
+        if vehicle.is_wanted == bool(wanted):
+            return vehicle
+        timestamp = now_iso()
+        if wanted:
+            self.db.execute(
+                "UPDATE vehicles SET is_wanted = 1, wanted_at = ?, updated_at = ? "
+                "WHERE id = ?",
+                (timestamp, timestamp, vehicle_id),
+            )
+        else:
+            self.db.execute(
+                "UPDATE vehicles SET is_wanted = 0, wanted_at = NULL, updated_at = ? "
+                "WHERE id = ?",
+                (timestamp, vehicle_id),
+            )
+        self.db.commit()
+        return self.get_vehicle(vehicle_id)
+
+    def wishlist_counts(self) -> dict[str, int]:
+        """Counts of wanted cards: total, still to photograph, and done."""
+        r = self.db.query_one(
+            "SELECT COUNT(*) AS total, "
+            "  COALESCE(SUM(CASE WHEN EXISTS (SELECT 1 FROM vehicle_photos vp "
+            "    WHERE vp.vehicle_id = v.id) THEN 1 ELSE 0 END), 0) AS done "
+            "FROM vehicles v WHERE v.is_wanted = 1"
+        )
+        total = int(r["total"]) if r else 0
+        done = int(r["done"]) if r else 0
+        return {"total": total, "pending": total - done, "done": done}
 
     def update_vehicle(self, vehicle_id: int, **fields) -> None:
         self._update_fields(
@@ -1279,6 +1354,9 @@ def _row_to_vehicle(r: sqlite3.Row) -> Vehicle:
         depot_name=r["depot_name"] if "depot_name" in keys else None,
         photo_count=r["photo_count"] if "photo_count" in keys else 0,
         photo_role=r["photo_role"] if "photo_role" in keys else None,
+        vehicle_type=r["vehicle_type"] if "vehicle_type" in keys else None,
+        is_wanted=bool(r["is_wanted"]) if "is_wanted" in keys else False,
+        wanted_at=r["wanted_at"] if "wanted_at" in keys else None,
     )
 
 
