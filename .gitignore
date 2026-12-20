@@ -40,3 +40,6 @@ ui/__init__.py
 
 # Личная папка пользователя — доступ агентов запрещён (opencode.jsonc, AGENTS.md)
 /personal
+
+# Plan.md — не отслеживать в git
+PLAN.md
