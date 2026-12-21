@@ -511,18 +511,23 @@ class ImageViewer(QDialog):
         button.clicked.connect(slot)
         return button
 
-    def _restore_size(self) -> None:
+    def _restore_size(self, portrait: bool = False) -> None:
         try:
-            width = int(self._settings.value("viewer/width", 1200))
-            height = int(self._settings.value("viewer/height", 820))
+            key = "viewer/portrait_" if portrait else "viewer/"
+            width = int(self._settings.value(key + "width", 900 if portrait else 1200))
+            height = int(
+                self._settings.value(key + "height", 1200 if portrait else 820)
+            )
         except (TypeError, ValueError):
-            width, height = 1200, 820
+            width, height = (900, 1200) if portrait else (1200, 820)
         screen = self.screen() or QApplication.primaryScreen()
         if screen is not None:
             available = screen.availableGeometry()
             width = min(width, max(720, available.width() - 80))
             height = min(height, max(480, available.height() - 80))
-        self.resize(max(720, min(width, 10000)), max(480, min(height, 10000)))
+        self.resize(
+            max(720, min(width, 10000)), max(480, min(height, 10000))
+        )
 
     def _refresh_icons(self, palette: ThemePalette) -> None:
         self.prev_btn.setIcon(icons.chevron_left_icon(palette.text))
@@ -635,6 +640,7 @@ class ImageViewer(QDialog):
 
         self._update_header()
         self.view.set_pixmap(pixmap)
+        self._restore_size(portrait=photo.is_portrait)
         self._set_zoom_enabled(True)
         self._sync_zoom_controls()
         self.view.setFocus()
@@ -774,8 +780,12 @@ class ImageViewer(QDialog):
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         if not self.isFullScreen() and not self.isMaximized():
-            self._settings.setValue("viewer/width", self.width())
-            self._settings.setValue("viewer/height", self.height())
+            portrait = False
+            if self._photos:
+                portrait = self._photos[self._index].is_portrait
+            key = "viewer/portrait_" if portrait else "viewer/"
+            self._settings.setValue(key + "width", self.width())
+            self._settings.setValue(key + "height", self.height())
         super().closeEvent(event)
 
     # -- events ------------------------------------------------------------
