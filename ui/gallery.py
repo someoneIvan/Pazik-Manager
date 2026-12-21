@@ -107,6 +107,7 @@ ACTION_OPEN = "open"
 ACTION_EXPLORER = "explorer"
 ACTION_COPY_PATH = "copy_path"
 ACTION_ASSIGN_VEHICLES = "assign_vehicles"
+ACTION_DELETE = "delete"  # удалить из каталога (только для отсутствующих файлов)
 
 
 def _placeholder_icon(
@@ -609,4 +610,13 @@ class Gallery(QListWidget):
         menu.addSeparator()
         menu.addAction(vehicles_action)
         menu.addAction(copy_action)
+        # Удаление из каталога доступно только для отсутствующих файлов,
+        # чтобы не удалить запись о живом файле по ошибке.
+        if item.data(_MISSING_ROLE):
+            delete_action = QAction("Удалить из каталога", menu)
+            delete_action.triggered.connect(
+                lambda: self.context_action.emit(ACTION_DELETE, pid)
+            )
+            menu.addSeparator()
+            menu.addAction(delete_action)
         menu.exec(self.mapToGlobal(pos))

@@ -621,6 +621,25 @@ class Catalog:
             (photo_id,),
         )
 
+    def delete_photo(self, photo_id: int) -> None:
+        """Remove a photo from the catalogue (tags and vehicle links cascade).
+
+        The original file on disk is never touched — only the catalogue row and
+        its cached thumbnail are deleted.
+        """
+        row = self.db.query_one(
+            "SELECT thumb_name FROM photos WHERE id = ?", (photo_id,)
+        )
+        if row is not None and row["thumb_name"]:
+            thumb_path = paths.thumbnail_cache_dir() / row["thumb_name"]
+            try:
+                thumb_path.unlink()
+            except OSError:
+                pass
+        # photo_tags and vehicle_photos rows cascade away via ON DELETE CASCADE.
+        self.db.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
+        self.db.commit()
+
     # -- geotags -----------------------------------------------------------
     def set_photo_location(
         self, photo_id: int, latitude: float, longitude: float

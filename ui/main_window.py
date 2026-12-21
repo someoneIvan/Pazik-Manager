@@ -56,6 +56,7 @@ from .filters import FilterPanel
 from .gallery import (
     ACTION_ASSIGN_VEHICLES,
     ACTION_COPY_PATH,
+    ACTION_DELETE,
     ACTION_EXPLORER,
     ACTION_OPEN,
     Gallery,
@@ -1509,6 +1510,34 @@ class MainWindow(QMainWindow):
         elif action == ACTION_ASSIGN_VEHICLES:
             self.gallery.select_photo_id(photo_id)
             self._assign_vehicles_current()
+        elif action == ACTION_DELETE:
+            self._delete_photo_from_catalog(photo_id)
+
+    def _delete_photo_from_catalog(self, photo_id: int) -> None:
+        """Удалить запись о фото из каталога (с подтверждением).
+
+        Доступно только для отсутствующих файлов (is_missing). Файл на диске не
+        трогается — удаляется только строка каталога и кэш миниатюры.
+        """
+        photo = self.catalog.get_photo(photo_id)
+        if photo is None:
+            return
+        confirm = QMessageBox.question(
+            self,
+            "Удалить из каталога",
+            f"Удалить запись «{photo.file_name}» из каталога?\n\n"
+            "Сам файл на диске не меняется — удаляется только строка каталога и "
+            "кэш миниатюры. Связанные теги и привязки к технике будут удалены.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        self.catalog.delete_photo(photo_id)
+        self._refresh_gallery()
+        self.statusBar().showMessage(
+            f"Удалено из каталога: {photo.file_name}", 5000
+        )
 
     def _assign_tags_current(self) -> None:
         photo_id = self.gallery.selected_photo_id()
