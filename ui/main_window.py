@@ -320,7 +320,6 @@ class MainWindow(QMainWindow):
 
         # --- status bar ---------------------------------------------------
         self.setStatusBar(QStatusBar())
-        self.statusBar().showMessage("Готово")
         self.progress = QProgressBar()
         self.progress.setMaximumWidth(200)
         self.progress.setFormat("")
@@ -1168,7 +1167,7 @@ class MainWindow(QMainWindow):
             )
             if result.errors:
                 message += f" · ошибок: {result.errors}"
-        self.statusBar().showMessage(message, 15000)
+        self.statusBar().showMessage(message, 10000)
 
     def _on_scan_failed(self, message: str) -> None:
         self.statusBar().showMessage("Сканирование завершилось ошибкой", 10000)
