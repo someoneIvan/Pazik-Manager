@@ -1,9 +1,10 @@
 """Quick Look-style photo viewer with lightweight translucent overlays.
 
-The photograph is the primary element: there are no opaque toolbars around it.
-Windowed mode reserves a narrow margin for a floating title pill, a minimal
-tool capsule and an optional bottom thumbnail carousel; fullscreen mode lets the
-photo fill the screen with a subtle matte and auto-hiding controls.
+The photograph is the primary element: it fills the window edge-to-edge with no
+margins, and all chrome floats on top of it — a translucent title pill at the
+top, a minimal tool capsule and an optional thumbnail carousel at the bottom.
+Fullscreen mode hides the pill, keeps the auto-hiding controls and adds a subtle
+matte frame only where the photo does not fill the screen.
 
 Extra interaction:
 * hover arrows near the left/right photo edges navigate to neighbouring files;
@@ -79,16 +80,13 @@ _MAX_DECODE_EDGE = 6000
 _MIN_SCALE = 0.05
 _MAX_SCALE = 12.0
 _WHEEL_ZOOM = 1.0015  # factor per wheel unit; 120 units ≈ 1.20x
-_FIT_MARGIN = 14.0
-_FULLSCREEN_MARGIN = 34.0
 _SLIDER_RANGE = 1000
 
 #: Overlay controls in fullscreen hide after this much inactivity.
 _OVERLAY_TIMEOUT_MS = 2600
 
-#: Floating overlay geometry (windowed layout margins and positions).
+#: Floating overlay geometry (positions over the edge-to-edge photo).
 _OVERLAY_EDGE_PAD = 14
-_HEADER_GAP = 8
 _FOOTER_PAD = 16
 _OVERLAY_GAP = 10
 _ARROW_SIZE = 44
@@ -603,7 +601,8 @@ class ZoomView(QGraphicsView):
         return int(round(self._rotation)) % 360
 
     def set_presentation(self, enabled: bool) -> None:
-        """Fullscreen presentation adds generous matting around the photo."""
+        """Fullscreen presentation paints a subtle matte frame around the
+        photo wherever it does not fill the screen (letterboxed photos)."""
         enabled = bool(enabled)
         if enabled == self._presentation:
             return
@@ -701,11 +700,6 @@ class ZoomView(QGraphicsView):
         self._apply_item_transform()
 
     # -- zoom --------------------------------------------------------------
-    def _fit_margin(self) -> float:
-        if self._presentation:
-            return _FULLSCREEN_MARGIN
-        return _FIT_MARGIN
-
     def _fit_scale(self) -> float:
         if self._item is None:
             return 1.0
@@ -715,11 +709,9 @@ class ZoomView(QGraphicsView):
         viewport = self.viewport()
         vw = max(1.0, float(viewport.width()))
         vh = max(1.0, float(viewport.height()))
-        margin = self._fit_margin()
-        avail_w = max(1.0, vw - 2.0 * margin)
-        avail_h = max(1.0, vh - 2.0 * margin)
-        # Small photos stay at 100%; they are never enlarged into a blurry poster.
-        scale = min(avail_w / rect.width(), avail_h / rect.height(), 1.0)
+        # The photo is fit edge-to-edge with no artificial margins; small photos
+        # stay at 100% and are never enlarged into a blurry poster.
+        scale = min(vw / rect.width(), vh / rect.height(), 1.0)
         return max(1e-4, scale)
 
     def fit_to_window(self) -> None:
@@ -998,6 +990,7 @@ class ImageViewer(QDialog):
         self._was_maximized = False
         self._load_scheduled = False
         self._loaded_index: Optional[int] = None
+        self._initial_size_restored = False
         self._rotations: dict[int, float] = {}
         self._last_hover_pos: Optional[QPoint] = None
         self._carousel_enabled = self._read_carousel_setting()
@@ -1112,7 +1105,6 @@ class ImageViewer(QDialog):
         theme_manager().changed.connect(self._on_theme_changed)
 
         self._set_zoom_enabled(False)
-        self._apply_layout_margins()
         self.set_photos(self._photos, self._index)
 
     # -- chrome ------------------------------------------------------------
@@ -1282,7 +1274,6 @@ class ImageViewer(QDialog):
         super().showEvent(event)
         cfg = theme_manager().config
         apply_win11_window_chrome(self, cfg.is_dark)
-        self._apply_layout_margins()
         self._position_overlays()
         self.raise_()
         self.activateWindow()
@@ -1373,9 +1364,6 @@ class ImageViewer(QDialog):
                 self.carousel.hide()
         else:
             self.carousel.setVisible(visible)
-        self._apply_layout_margins()
-        if self.view.fit_mode:
-            self.view.fit_to_window()
         self._position_overlays()
         self._refresh_arrows()
         if self.isFullScreen():
@@ -1408,19 +1396,6 @@ class ImageViewer(QDialog):
         width = min(max(_FOOTER_MIN_WIDTH, hint.width()), max(260, self.width() - 32))
         height = max(38, hint.height())
         return width, height
-
-    def _apply_layout_margins(self) -> None:
-        if self.isFullScreen():
-            self._root_layout.setContentsMargins(0, 0, 0, 0)
-            self._root_layout.activate()
-            return
-        top = _OVERLAY_EDGE_PAD + self._header_height() + _HEADER_GAP
-        _, footer_h = self._footer_metrics()
-        bottom = _FOOTER_PAD + footer_h + _OVERLAY_GAP
-        if self._carousel_enabled:
-            bottom += self.carousel.height() + _OVERLAY_GAP
-        self._root_layout.setContentsMargins(0, top, 0, bottom)
-        self._root_layout.activate()
 
     def _position_footer(self) -> None:
         width, height = self._footer_metrics()
@@ -1624,8 +1599,9 @@ class ImageViewer(QDialog):
         self.view.set_pixmap(pixmap)
         if rotation:
             self.view.set_rotation(rotation)
-        self._restore_size(portrait=photo.is_portrait)
-        self._apply_layout_margins()
+        if not self._initial_size_restored:
+            self._restore_size(portrait=photo.is_portrait)
+            self._initial_size_restored = True
         self._position_overlays()
         self._set_zoom_enabled(True)
         self._sync_zoom_controls()
@@ -1688,8 +1664,6 @@ class ImageViewer(QDialog):
             return
         self._was_maximized = self.isMaximized()
         self.header.hide()
-        self._root_layout.setContentsMargins(0, 0, 0, 0)
-        self._root_layout.activate()
         self.view.set_presentation(True)
         self._footer_floating = True
         self.footer.show()
@@ -1715,7 +1689,6 @@ class ImageViewer(QDialog):
         self.showNormal()
         if self._was_maximized:
             self.showMaximized()
-        self._apply_layout_margins()
         self._position_overlays()
         self.view.setFocus()
         self._sync_zoom_controls()
@@ -1788,8 +1761,6 @@ class ImageViewer(QDialog):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().resizeEvent(event)
-        if self.isFullScreen():
-            self._root_layout.setContentsMargins(0, 0, 0, 0)
         self._position_overlays()
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)

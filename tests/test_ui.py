@@ -897,9 +897,9 @@ def test_viewer_escape_leaves_fullscreen_before_closing(qapp, populated):
     viewer.close()
 
 
-def test_viewer_overlays_are_light_and_floating(qapp, populated):
-    """Quick Look-style chrome: translucent floating surfaces, no opaque bars,
-    and the photo viewport never underlaps the overlays."""
+def test_viewer_photo_fills_window_with_floating_chrome(qapp, populated):
+    """Edge-to-edge photo: zero layout margins, the view covers the whole
+    window and translucent overlays float on top of the photo."""
     from ui.theme import theme_manager
     from ui.viewer import ImageViewer, _OverlaySurface
 
@@ -912,7 +912,17 @@ def test_viewer_overlays_are_light_and_floating(qapp, populated):
         alpha = surface._fill_color(theme_manager().palette).alpha()
         assert 0 < alpha < 255, "viewer chrome must be translucent"
 
-    # Overlays are centred pills/capsules, not full-width docked bars.
+    # The photo is laid out with no fields at the edges at all.
+    margins = viewer._root_layout.contentsMargins()
+    assert (
+        margins.left(),
+        margins.top(),
+        margins.right(),
+        margins.bottom(),
+    ) == (0, 0, 0, 0)
+    assert viewer.view.geometry() == viewer.rect()
+
+    # Overlays are centred pills/capsules hovering over the photo.
     assert viewer.header.y() == 14
     assert abs(
         viewer.header.x() + viewer.header.width() / 2 - viewer.width() / 2
@@ -924,11 +934,12 @@ def test_viewer_overlays_are_light_and_floating(qapp, populated):
     ) <= 2
     assert viewer.footer.width() < viewer.width(), "footer is a capsule"
 
-    # The filmstrip sits just above the footer, both outside the photo area.
+    # The filmstrip sits just above the footer; everything floats over the view.
     assert viewer.carousel.y() + viewer.carousel.height() + 10 == viewer.footer.y()
-    assert viewer.header.y() + viewer.header.height() <= viewer.view.y()
-    assert viewer.carousel.y() >= viewer.view.y() + viewer.view.height()
-    assert viewer.footer.y() >= viewer.view.y() + viewer.view.height()
+    view_rect = viewer.view.geometry()
+    assert viewer.header.geometry().intersects(view_rect)
+    assert viewer.footer.geometry().intersects(view_rect)
+    assert viewer.carousel.geometry().intersects(view_rect)
     viewer.close()
 
 
@@ -981,6 +992,32 @@ def test_viewer_edge_arrows_navigate(qapp, populated):
     viewer.close()
 
 
+def test_viewer_keeps_window_size_when_navigating(qapp, populated):
+    """Loading a neighbouring photo must not restore another saved size."""
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    restore_size = viewer._restore_size
+    restored_for = []
+
+    def track_restore(portrait=False):
+        restored_for.append(portrait)
+        restore_size(portrait=portrait)
+
+    viewer._restore_size = track_restore
+    viewer.show()
+    qapp.processEvents()
+    assert len(restored_for) == 1
+    initial_size = viewer.size()
+
+    viewer.navigate(1)
+    qapp.processEvents()
+
+    assert len(restored_for) == 1
+    assert viewer.size() == initial_size
+    viewer.close()
+
+
 def test_viewer_rotation_per_photo(qapp, populated):
     """Photos rotate in 90° steps; the angle is remembered per photo."""
     from PyQt6.QtCore import Qt
@@ -1023,6 +1060,10 @@ def test_viewer_carousel_toggle_and_select(qapp, populated):
 
     viewer = ImageViewer(populated.search(PhotoQuery()), 0)
     viewer.show()
+    qapp.processEvents()
+    # Start from a known state: the persisted QSettings value may have been
+    # flipped by an earlier viewer (in this or a previous test run).
+    viewer.set_carousel_visible(True)
     qapp.processEvents()
     try:
         assert viewer.carousel.isVisible()
