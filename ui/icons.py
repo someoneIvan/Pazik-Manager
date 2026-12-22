@@ -730,6 +730,55 @@ def wishlist_icon(color: Optional[str] = None) -> QIcon:
     return _target_cached(_resolve(color, "muted"))
 
 
+def _draw_rotate_right(p: QPainter) -> None:
+    p.drawArc(QRectF(4.5, 4.5, 15.0, 15.0), 38 * 16, 288 * 16)
+    arrow = QPainterPath()
+    arrow.moveTo(15.8, 3.9)
+    arrow.lineTo(19.4, 7.3)
+    arrow.lineTo(14.7, 8.3)
+    p.drawPath(arrow)
+
+
+@lru_cache(maxsize=None)
+def _rotate_right_cached(color: str) -> QIcon:
+    return _render(_draw_rotate_right, color, stroke=1.7)
+
+
+def rotate_right_icon(color: Optional[str] = None) -> QIcon:
+    return _rotate_right_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _rotate_left_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        p.save()
+        p.translate(24.0, 0.0)
+        p.scale(-1.0, 1.0)
+        _draw_rotate_right(p)
+        p.restore()
+
+    return _render(draw, color, stroke=1.7)
+
+
+def rotate_left_icon(color: Optional[str] = None) -> QIcon:
+    return _rotate_left_cached(_resolve(color, "text"))
+
+
+@lru_cache(maxsize=None)
+def _filmstrip_cached(color: str) -> QIcon:
+    def draw(p: QPainter) -> None:
+        # Compact thumbnail filmstrip: a rounded strip split into three frames.
+        p.drawRoundedRect(QRectF(3.2, 6.4, 17.6, 11.2), 2.4, 2.4)
+        p.drawLine(QPointF(9.1, 6.4), QPointF(9.1, 17.6))
+        p.drawLine(QPointF(14.9, 6.4), QPointF(14.9, 17.6))
+
+    return _render(draw, color, stroke=1.65)
+
+
+def filmstrip_icon(color: Optional[str] = None) -> QIcon:
+    return _filmstrip_cached(_resolve(color, "text"))
+
+
 @lru_cache(maxsize=None)
 def dot_icon(color: str) -> QIcon:
     """Filled colour dot used as a tag/category bullet."""

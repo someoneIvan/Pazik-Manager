@@ -897,6 +897,196 @@ def test_viewer_escape_leaves_fullscreen_before_closing(qapp, populated):
     viewer.close()
 
 
+def test_viewer_overlays_are_light_and_floating(qapp, populated):
+    """Quick Look-style chrome: translucent floating surfaces, no opaque bars,
+    and the photo viewport never underlaps the overlays."""
+    from ui.theme import theme_manager
+    from ui.viewer import ImageViewer, _OverlaySurface
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+
+    for surface in (viewer.header, viewer.footer, viewer.carousel):
+        assert isinstance(surface, _OverlaySurface)
+        alpha = surface._fill_color(theme_manager().palette).alpha()
+        assert 0 < alpha < 255, "viewer chrome must be translucent"
+
+    # Overlays are centred pills/capsules, not full-width docked bars.
+    assert viewer.header.y() == 14
+    assert abs(
+        viewer.header.x() + viewer.header.width() / 2 - viewer.width() / 2
+    ) <= 2
+    _, footer_h = viewer._footer_metrics()
+    assert viewer.footer.y() == viewer.height() - footer_h - 16
+    assert abs(
+        viewer.footer.x() + viewer.footer.width() / 2 - viewer.width() / 2
+    ) <= 2
+    assert viewer.footer.width() < viewer.width(), "footer is a capsule"
+
+    # The filmstrip sits just above the footer, both outside the photo area.
+    assert viewer.carousel.y() + viewer.carousel.height() + 10 == viewer.footer.y()
+    assert viewer.header.y() + viewer.header.height() <= viewer.view.y()
+    assert viewer.carousel.y() >= viewer.view.y() + viewer.view.height()
+    assert viewer.footer.y() >= viewer.view.y() + viewer.view.height()
+    viewer.close()
+
+
+def test_viewer_edge_arrows_navigate(qapp, populated):
+    """Semi-transparent arrows appear near the photo edges and navigate."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 1)
+    viewer.show()
+    qapp.processEvents()
+    viewport = viewer.view.viewport()
+
+    QTest.mouseMove(viewport, pos=QPoint(viewport.width() // 2, viewport.height() // 2))
+    qapp.processEvents()
+    assert not viewer.prev_btn.isVisible()
+    assert not viewer.next_btn.isVisible()
+
+    QTest.mouseMove(viewport, pos=QPoint(6, viewport.height() // 2))
+    qapp.processEvents()
+    assert viewer.prev_btn.isVisible()
+    assert not viewer.next_btn.isVisible()
+    # Arrows stay inside the photo area.
+    assert viewer.prev_btn.x() >= 0
+    assert viewer.prev_btn.x() + viewer.prev_btn.width() <= viewport.width()
+
+    QTest.mouseMove(viewport, pos=QPoint(viewport.width() - 6, viewport.height() // 2))
+    qapp.processEvents()
+    # We are at the last photo (index 1 of 2): the next arrow stays hidden.
+    assert not viewer.next_btn.isVisible()
+
+    # Clicking an arrow navigates; the arrow disappears at the first photo.
+    QTest.mouseMove(viewport, pos=QPoint(6, viewport.height() // 2))
+    qapp.processEvents()
+    QTest.mouseClick(viewer.prev_btn, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert viewer.counter.text() == "1 / 2"
+    QTest.mouseMove(viewport, pos=QPoint(6, viewport.height() // 2))
+    qapp.processEvents()
+    assert not viewer.prev_btn.isVisible()
+
+    # From the first photo the right arrow appears and navigates forward.
+    QTest.mouseMove(viewport, pos=QPoint(viewport.width() - 6, viewport.height() // 2))
+    qapp.processEvents()
+    assert viewer.next_btn.isVisible()
+    QTest.mouseClick(viewer.next_btn, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert viewer.counter.text() == "2 / 2"
+    viewer.close()
+
+
+def test_viewer_rotation_per_photo(qapp, populated):
+    """Photos rotate in 90° steps; the angle is remembered per photo."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+    assert viewer.view.rotation() == 0
+
+    viewer.rotate_right()
+    assert viewer.view.rotation() == 90
+    QTest.keyClick(viewer, Qt.Key.Key_R, Qt.KeyboardModifier.ShiftModifier)
+    assert viewer.view.rotation() == 0
+    QTest.keyClick(viewer, Qt.Key.Key_R)
+    assert viewer.view.rotation() == 90
+
+    # Rotation does not leak to the neighbour photo and is restored on return.
+    viewer.navigate(1)
+    qapp.processEvents()
+    assert viewer.view.rotation() == 0
+    viewer.navigate(-1)
+    qapp.processEvents()
+    assert viewer.view.rotation() == 90
+
+    # A full turn normalises back to 0.
+    viewer.rotate_right()
+    viewer.rotate_right()
+    viewer.rotate_right()
+    assert viewer.view.rotation() == 0
+    viewer.close()
+
+
+def test_viewer_carousel_toggle_and_select(qapp, populated):
+    """The bottom filmstrip is toggleable (persisted) and navigates by click."""
+    from PyQt6.QtCore import QPoint, Qt
+    from PyQt6.QtTest import QTest
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+    try:
+        assert viewer.carousel.isVisible()
+
+        viewer.toggle_carousel()
+        qapp.processEvents()
+        assert not viewer.carousel.isVisible()
+        assert not viewer.is_carousel_visible()
+
+        viewer.toggle_carousel()
+        qapp.processEvents()
+        assert viewer.carousel.isVisible()
+        assert viewer.is_carousel_visible()
+
+        x = viewer.carousel._content_origin_x() + viewer.carousel._centers[1]
+        QTest.mouseClick(
+            viewer.carousel,
+            Qt.MouseButton.LeftButton,
+            pos=QPoint(int(x), viewer.carousel.height() // 2),
+        )
+        qapp.processEvents()
+        assert viewer.counter.text() == "2 / 2"
+        assert viewer.carousel.current_index() == 1
+    finally:
+        viewer.set_carousel_visible(True)
+    viewer.close()
+
+
+def test_viewer_zoom_anchored_precisely(qapp, populated):
+    """Slider zoom keeps the view centre; cursor zoom keeps the point under the
+    cursor exactly stationary (sub-pixel, like Quick Look)."""
+    from PyQt6.QtCore import QPointF
+    from ui.viewer import ImageViewer, _scale_to_slider
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+    viewer.view.fit_to_window()
+    assert 0 < viewer.view.zoom_percent() <= 100
+
+    center = QPointF(viewer.view.viewport().rect().center())
+    before = viewer.view._map_to_scene_exact(center)
+    viewer.zoom_slider.setValue(_scale_to_slider(2.0))
+    qapp.processEvents()
+    assert abs(viewer.view.scale_factor() - 2.0) < 0.02
+    after = viewer.view._map_to_scene_exact(center)
+    assert (before - after).manhattanLength() < 0.05
+
+    cursor_point = QPointF(120.0, 160.0)
+    scene_point = viewer.view._map_to_scene_exact(cursor_point)
+    viewer.view.zoom_at(1.25, cursor_point)
+    assert (
+        scene_point - viewer.view._map_to_scene_exact(cursor_point)
+    ).manhattanLength() < 0.05
+    viewer.view.zoom_at(0.8, cursor_point)
+    assert (
+        scene_point - viewer.view._map_to_scene_exact(cursor_point)
+    ).manhattanLength() < 0.05
+
+    viewer.view.actual_size()
+    assert viewer.view.zoom_percent() == 100
+    viewer.close()
+
+
 def test_menu_structure_library_actions_and_panel_toggles(qapp, populated):
     """The menu bar stays small, legal links live in About, and library actions
     only light up while a library is selected."""

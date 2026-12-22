@@ -1,32 +1,56 @@
-"""Photo viewer with high-quality smoothing, convenient zoom and fullscreen.
+"""Quick Look-style photo viewer with lightweight translucent overlays.
+
+The photograph is the primary element: there are no opaque toolbars around it.
+Windowed mode reserves a narrow margin for a floating title pill, a minimal
+tool capsule and an optional bottom thumbnail carousel; fullscreen mode lets the
+photo fill the screen with a subtle matte and auto-hiding controls.
+
+Extra interaction:
+* hover arrows near the left/right photo edges navigate to neighbouring files;
+* the bottom filmstrip can be toggled (``C`` or the toolbar button);
+* photos can be rotated in 90° steps without touching the original file;
+* zooming is anchored under the cursor (wheel / pinch) or at the view centre
+  (buttons / slider) and keeps the photo smoothly downscaled via mipmaps.
 
 Raster files are loaded through :class:`QImageReader` (downscaled when extremely
 large so memory stays bounded).  RAW files cannot be decoded by Qt, so their
 embedded preview is extracted with ExifTool instead.
-
-Rendering is mipmapped: while the photo is displayed smaller than its native
-size, a smoothly downscaled copy at twice the on-screen resolution is used as
-the pixmap.  This removes the harsh, aliased "oversharp" look of a single large
-bilinear downscale without blurring the photo at 100%.
 """
 
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QEvent, QRectF, QSettings, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSettings,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    pyqtSignal,
+)
 from PyQt6.QtGui import (
     QColor,
+    QCursor,
     QImageReader,
     QKeySequence,
     QPainter,
     QPainterPath,
+    QPen,
     QPixmap,
     QShortcut,
+    QTransform,
 )
 from PyQt6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QDialog,
     QFrame,
@@ -36,17 +60,18 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
-from core import thumbnail
+from core import paths, thumbnail
 from core.models import RASTER_EXTENSIONS, Photo
 
 from . import icons
-from .glass import GlassSurface, apply_win11_window_chrome
-from .theme import RADIUS_MENU, ThemeConfig, ThemePalette, theme_manager
+from .glass import apply_win11_window_chrome
+from .theme import ThemeConfig, ThemePalette, theme_manager
 
 #: Longest edge a raster image is decoded to.  Prevents multi-hundred-megabyte
 #: pixmaps for very high resolution files while keeping detail for zooming.
@@ -54,12 +79,24 @@ _MAX_DECODE_EDGE = 6000
 _MIN_SCALE = 0.05
 _MAX_SCALE = 12.0
 _WHEEL_ZOOM = 1.0015  # factor per wheel unit; 120 units ≈ 1.20x
-_FIT_MARGIN = 10.0
+_FIT_MARGIN = 14.0
 _FULLSCREEN_MARGIN = 34.0
 _SLIDER_RANGE = 1000
 
 #: Overlay controls in fullscreen hide after this much inactivity.
 _OVERLAY_TIMEOUT_MS = 2600
+
+#: Floating overlay geometry (windowed layout margins and positions).
+_OVERLAY_EDGE_PAD = 14
+_HEADER_GAP = 8
+_FOOTER_PAD = 16
+_OVERLAY_GAP = 10
+_ARROW_SIZE = 44
+_ARROW_EDGE_GAP = 16
+_HEADER_MAX_WIDTH = 520
+_FOOTER_MIN_WIDTH = 300
+_CAROUSEL_MAX_WIDTH = 720
+_CAROUSEL_MIN_WIDTH = 220
 
 
 def _scale_to_slider(scale: float) -> int:
@@ -75,8 +112,423 @@ def _slider_to_scale(value: int) -> float:
     return _MIN_SCALE * (_MAX_SCALE / _MIN_SCALE) ** ratio
 
 
+class _OverlaySurface(QWidget):
+    """A light translucent rounded surface used by the viewer's chrome."""
+
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        radius: float = 18.0,
+        dark_alpha: int = 190,
+        light_alpha: int = 214,
+    ):
+        super().__init__(parent)
+        self._radius = float(radius)
+        self._dark_alpha = int(dark_alpha)
+        self._light_alpha = int(light_alpha)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        self.setAutoFillBackground(False)
+        theme_manager().changed.connect(self._on_theme_changed)
+
+    def _on_theme_changed(self, *_args) -> None:
+        self.update()
+
+    def set_corner_radius(self, radius: float) -> None:
+        self._radius = max(0.0, float(radius))
+        self.update()
+
+    def _fill_color(self, palette: ThemePalette) -> QColor:
+        if palette.is_dark:
+            return QColor(26, 26, 28, self._dark_alpha)
+        return QColor(250, 250, 252, self._light_alpha)
+
+    @staticmethod
+    def _border_color(palette: ThemePalette) -> QColor:
+        if palette.is_dark:
+            return QColor(255, 255, 255, 28)
+        return QColor(20, 20, 22, 22)
+
+    def _paint_surface(self, painter: QPainter) -> None:
+        palette = theme_manager().palette
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
+        radius = min(self._radius, rect.width() / 2.0, rect.height() / 2.0)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.fillPath(path, self._fill_color(palette))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(self._border_color(palette), 1.0))
+        painter.drawPath(path)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        self._paint_surface(painter)
+        painter.end()
+
+
+class EdgeArrowButton(QAbstractButton):
+    """Semi-transparent circular chevron shown near a photo edge on hover."""
+
+    def __init__(
+        self, direction: int, tooltip: str, parent: Optional[QWidget] = None
+    ):
+        super().__init__(parent)
+        self._direction = -1 if direction < 0 else 1
+        self._hovered = False
+        self.setFixedSize(_ARROW_SIZE, _ARROW_SIZE)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip)
+        self.setAutoFillBackground(False)
+
+    def enterEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = QRectF(self.rect()).adjusted(3.0, 3.0, -3.0, -3.0)
+
+        alpha = 168 if self._hovered else 104
+        border_alpha = 52 if self._hovered else 32
+        painter.setBrush(QColor(16, 16, 20, alpha))
+        painter.setPen(QPen(QColor(255, 255, 255, border_alpha), 1.0))
+        painter.drawEllipse(rect)
+
+        pen = QPen(QColor(255, 255, 255, 248 if self._hovered else 214), 2.2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        cx = rect.center().x()
+        cy = rect.center().y()
+        half_h = 6.5
+        half_w = 3.2
+        if self._direction < 0:
+            tip_x, back_x = cx - half_w, cx + half_w
+        else:
+            tip_x, back_x = cx + half_w, cx - half_w
+        chevron = QPainterPath()
+        chevron.moveTo(back_x, cy - half_h)
+        chevron.lineTo(tip_x, cy)
+        chevron.lineTo(back_x, cy + half_h)
+        painter.drawPath(chevron)
+        painter.end()
+
+
+class ThumbnailCarousel(_OverlaySurface):
+    """Compact bottom filmstrip with the current photo centred and selected."""
+
+    photo_selected = pyqtSignal(int)
+
+    _THUMB_HEIGHT = 50.0
+    _PAD_X = 12.0
+    _PAD_Y = 10.0
+    _SPACING = 7.0
+    _CACHE_LIMIT = 300
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent, radius=16.0, dark_alpha=188, light_alpha=212)
+        self._photos: list[Photo] = []
+        self._current = 0
+        self._widths: list[float] = []
+        self._lefts: list[float] = []
+        self._centers: list[float] = []
+        self._total_width = 0.0
+        self._scroll_left = 0.0
+        self._thumb_cache: dict[int, QPixmap] = {}
+        self._hover_index = -1
+
+        self._scroll_anim = QVariantAnimation(self)
+        self._scroll_anim.setDuration(170)
+        self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._scroll_anim.valueChanged.connect(self._on_scroll_animation)
+
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(round(self._THUMB_HEIGHT + 2.0 * self._PAD_Y))
+        self.setMinimumWidth(_CAROUSEL_MIN_WIDTH)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed
+        )
+
+    # -- content -----------------------------------------------------------
+    def set_photos(self, photos: list[Photo], current: int = 0) -> None:
+        self._scroll_anim.stop()
+        self._photos = list(photos)
+        self._current = self._clamp_index(current)
+        self._thumb_cache.clear()
+        self._hover_index = -1
+        self._rebuild_layout()
+        self._scroll_left = self._scroll_for_index(self._current)
+        self.update()
+
+    def set_current(self, index: int, animate: bool = True) -> None:
+        if not self._photos:
+            self._current = 0
+            return
+        index = self._clamp_index(index)
+        if index == self._current:
+            return
+        self._current = index
+        self._hover_index = -1
+        self._center_on_current(animate)
+
+    def current_index(self) -> int:
+        return self._current
+
+    def content_width(self) -> float:
+        return self._total_width
+
+    def _clamp_index(self, index: int) -> int:
+        if not self._photos:
+            return 0
+        return max(0, min(int(index), len(self._photos) - 1))
+
+    def _rebuild_layout(self) -> None:
+        self._widths = []
+        self._lefts = []
+        self._centers = []
+        pos = 0.0
+        for photo in self._photos:
+            if photo.is_portrait:
+                width = self._THUMB_HEIGHT * 3.0 / 4.0
+            else:
+                width = self._THUMB_HEIGHT * 4.0 / 3.0
+            self._widths.append(width)
+            self._lefts.append(pos)
+            self._centers.append(pos + width / 2.0)
+            pos += width + self._SPACING
+        self._total_width = max(0.0, pos - self._SPACING) if self._photos else 0.0
+
+    def _inner_width(self) -> float:
+        return max(1.0, float(self.width()) - 2.0 * self._PAD_X)
+
+    def _max_scroll(self) -> float:
+        return max(0.0, self._total_width - self._inner_width())
+
+    def _scroll_for_index(self, index: int) -> float:
+        if not self._photos:
+            return 0.0
+        if self._total_width <= self._inner_width():
+            return 0.0
+        return max(
+            0.0,
+            min(
+                self._max_scroll(),
+                self._centers[index] - self._inner_width() / 2.0,
+            ),
+        )
+
+    def _content_origin_x(self) -> float:
+        inner = max(0.0, float(self.width()) - 2.0 * self._PAD_X)
+        extra = max(0.0, (inner - self._total_width) / 2.0)
+        return self._PAD_X + extra - self._scroll_left
+
+    def _center_on_current(self, animate: bool) -> None:
+        target = self._scroll_for_index(self._current)
+        if (
+            animate
+            and self.isVisible()
+            and self._scroll_anim.state() != QVariantAnimation.State.Running
+            and abs(target - self._scroll_left) > 0.5
+        ):
+            self._scroll_anim.stop()
+            self._scroll_anim.setStartValue(float(self._scroll_left))
+            self._scroll_anim.setEndValue(float(target))
+            self._scroll_anim.start()
+            return
+        self._scroll_anim.stop()
+        self._scroll_left = target
+        self.update()
+
+    def _on_scroll_animation(self, value) -> None:
+        try:
+            self._scroll_left = float(value)
+        except (TypeError, ValueError):
+            return
+        self.update()
+
+    # -- thumbnails --------------------------------------------------------
+    def _thumbnail(self, index: int) -> Optional[QPixmap]:
+        if index in self._thumb_cache:
+            pixmap = self._thumb_cache[index]
+            return pixmap if not pixmap.isNull() else None
+        pixmap = QPixmap()
+        try:
+            photo = self._photos[index]
+        except IndexError:
+            return None
+        if photo.thumb_name:
+            thumb_path = paths.thumbnail_cache_dir() / photo.thumb_name
+            if thumb_path.is_file():
+                pixmap = QPixmap(str(thumb_path))
+        if len(self._thumb_cache) >= self._CACHE_LIMIT:
+            self._thumb_cache.clear()
+        self._thumb_cache[index] = pixmap
+        return pixmap if not pixmap.isNull() else None
+
+    def _index_at(self, pos: QPointF) -> int:
+        if not self._photos or not self._lefts:
+            return -1
+        origin = self._content_origin_x()
+        content_x = float(pos.x()) - origin
+        index = bisect_right(self._lefts, content_x) - 1
+        if 0 <= index < len(self._lefts):
+            if content_x <= self._lefts[index] + self._widths[index] + 0.5:
+                return index
+        return -1
+
+    # -- painting ----------------------------------------------------------
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        self._paint_surface(painter)
+        if not self._photos:
+            painter.end()
+            return
+
+        palette = theme_manager().palette
+        origin = self._content_origin_x()
+        max_width = max(self._widths) if self._widths else 0.0
+
+        painter.save()
+        outer_clip = QPainterPath()
+        outer_clip.addRoundedRect(
+            QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0),
+            max(0.0, self._radius - 1.0),
+            max(0.0, self._radius - 1.0),
+        )
+        painter.setClipPath(outer_clip)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        start = max(
+            0, bisect_left(self._centers, -origin - max_width - self._SPACING)
+        )
+        end = min(
+            len(self._photos),
+            bisect_right(
+                self._centers, self.width() - origin + max_width + self._SPACING
+            ),
+        )
+        for index in range(start, end):
+            x = origin + self._lefts[index]
+            rect = QRectF(
+                x, self._PAD_Y, self._widths[index], self._THUMB_HEIGHT
+            )
+            if rect.right() < -2.0 or rect.left() > self.width() + 2.0:
+                continue
+            selected = index == self._current
+            hovered = index == self._hover_index
+
+            painter.save()
+            if not selected:
+                painter.setOpacity(0.94 if hovered else 0.74)
+            thumb_clip = QPainterPath()
+            thumb_clip.addRoundedRect(rect, 6.0, 6.0)
+            painter.setClipPath(thumb_clip, Qt.ClipOperation.IntersectClip)
+            pixmap = self._thumbnail(index)
+            if pixmap is not None:
+                painter.drawPixmap(rect, pixmap, QRectF(pixmap.rect()))
+            else:
+                painter.fillRect(rect, QColor(palette.placeholder_bg))
+                glyph_pen = QPen(QColor(palette.muted), 1.2)
+                glyph_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                glyph_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                painter.setPen(glyph_pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                cx, cy = rect.center().x(), rect.center().y()
+                painter.drawRoundedRect(
+                    QRectF(cx - 8.0, cy - 5.5, 16.0, 11.0), 2.0, 2.0
+                )
+                painter.drawEllipse(QRectF(cx - 4.5, cy - 3.0, 3.0, 3.0))
+            painter.restore()
+
+            # Selection / hover outline is painted outside the image clip.
+            painter.save()
+            if selected:
+                pen = QPen(QColor(palette.accent), 2.0)
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(
+                    rect.adjusted(1.0, 1.0, -1.0, -1.0), 6.0, 6.0
+                )
+            elif hovered:
+                pen = QPen(QColor(palette.text_strong), 1.2)
+                pen.setColor(QColor(pen.color().red(), pen.color().green(),
+                                    pen.color().blue(), 110))
+                painter.setPen(pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(
+                    rect.adjusted(0.6, 0.6, -0.6, -0.6), 6.0, 6.0
+                )
+            painter.restore()
+        painter.restore()
+        painter.end()
+
+    # -- interaction -------------------------------------------------------
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().resizeEvent(event)
+        self._scroll_anim.stop()
+        self._scroll_left = self._scroll_for_index(self._current)
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        index = self._index_at(event.position())
+        if index != self._hover_index:
+            self._hover_index = index
+            if 0 <= index < len(self._photos):
+                self.setToolTip(self._photos[index].file_name)
+            else:
+                self.setToolTip("")
+            self.update()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if self._hover_index != -1:
+            self._hover_index = -1
+            self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if event.button() == Qt.MouseButton.LeftButton:
+            index = self._index_at(event.position())
+            if index >= 0:
+                self.photo_selected.emit(index)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        if not self._photos or self._max_scroll() <= 0.0:
+            event.accept()
+            return
+        delta = event.angleDelta().y() or event.angleDelta().x()
+        if delta:
+            step = -float(delta) / 120.0 * 96.0
+            self._scroll_anim.stop()
+            self._scroll_left = max(
+                0.0,
+                min(self._max_scroll(), self._scroll_left + step),
+            )
+            self.update()
+        event.accept()
+
+
 class ZoomView(QGraphicsView):
-    """Graphics view with smooth mipmapped rendering, wheel zoom and panning."""
+    """Graphics view with smooth mipmapped rendering, anchored zoom and panning."""
 
     zoomed = pyqtSignal(int)  # zoom percentage
 
@@ -89,11 +541,12 @@ class ZoomView(QGraphicsView):
         self._mipmap: Optional[QPixmap] = None
         self._mipmap_threshold = 0.0
         self._scale = 1.0
+        self._rotation = 0.0
         self.fit_mode = True
         self._presentation = False
 
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
-        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -103,8 +556,9 @@ class ZoomView(QGraphicsView):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setBackgroundBrush(QColor(theme_manager().palette.viewer_bg))
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # Quick Look never shows bulky scrollbars; panning is done by dragging.
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
 
@@ -121,18 +575,21 @@ class ZoomView(QGraphicsView):
         self._item = None
         self._mipmap = None
         self._mipmap_threshold = 0.0
+        self._rotation = 0.0
         if pixmap.isNull():
             self._scale = 1.0
             self.fit_mode = True
+            self._update_cursor()
             self._emit_zoom()
             self.viewport().update()
             return
         self._source = pixmap
         self._item = self._scene.addPixmap(pixmap)
         self._item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
-        self._scene.setSceneRect(self._item.boundingRect())
+        self._apply_item_transform()
         self.resetTransform()
         self._scale = 1.0
+        self.fit_mode = True
         self.fit_to_window()
 
     def has_image(self) -> bool:
@@ -140,6 +597,10 @@ class ZoomView(QGraphicsView):
 
     def scale_factor(self) -> float:
         return self._scale
+
+    def rotation(self) -> int:
+        """Current viewing rotation in degrees (0, 90, 180, 270)."""
+        return int(round(self._rotation)) % 360
 
     def set_presentation(self, enabled: bool) -> None:
         """Fullscreen presentation adds generous matting around the photo."""
@@ -193,6 +654,40 @@ class ZoomView(QGraphicsView):
         # up with the 2x oversampled mipmap.
         self._mipmap_threshold = self._scale * 2.0
 
+    def _apply_item_transform(self) -> None:
+        """Scale the (possibly mipmapped) pixmap to source size and rotate it."""
+        if self._item is None or self._source is None:
+            return
+        pixmap = self._item.pixmap()
+        if pixmap.isNull():
+            return
+        dpr = max(1.0, pixmap.devicePixelRatio())
+        logical_w = pixmap.width() / dpr
+        logical_h = pixmap.height() / dpr
+        if logical_w <= 0 or logical_h <= 0:
+            return
+        src_w = float(self._source.width())
+        src_h = float(self._source.height())
+        sx = src_w / logical_w
+        sy = src_h / logical_h
+        cx = src_w / 2.0
+        cy = src_h / 2.0
+
+        transform = QTransform()
+        transform.translate(cx, cy)
+        transform.rotate(self._rotation)
+        transform.translate(-cx, -cy)
+        transform.scale(sx, sy)
+        self._item.setTransform(transform)
+        self._sync_scene_rect()
+
+    def _sync_scene_rect(self) -> None:
+        if self._item is None:
+            return
+        rect = self._item.sceneBoundingRect()
+        if self._scene.sceneRect() != rect:
+            self._scene.setSceneRect(rect)
+
     def _apply_display_pixmap(self) -> None:
         if self._item is None or self._source is None:
             return
@@ -201,14 +696,9 @@ class ZoomView(QGraphicsView):
         )
         pixmap = self._mipmap if use_mipmap else self._source
         current = self._item.pixmap()
-        if not current.isNull() and current.cacheKey() == pixmap.cacheKey():
-            return
-        self._item.setPixmap(pixmap)
-        # Keep the item's logical size equal to the source so scene coordinates
-        # (zooming, panning, the frame) never jump when the mipmap changes.
-        logical_width = pixmap.width() / max(1.0, pixmap.devicePixelRatio())
-        if logical_width > 0:
-            self._item.setScale(self._source.width() / logical_width)
+        if current.isNull() or current.cacheKey() != pixmap.cacheKey():
+            self._item.setPixmap(pixmap)
+        self._apply_item_transform()
 
     # -- zoom --------------------------------------------------------------
     def _fit_margin(self) -> float:
@@ -216,30 +706,34 @@ class ZoomView(QGraphicsView):
             return _FULLSCREEN_MARGIN
         return _FIT_MARGIN
 
-    def _apply_fit_margin(self) -> None:
+    def _fit_scale(self) -> float:
+        if self._item is None:
+            return 1.0
+        rect = self._scene.sceneRect()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return 1.0
         viewport = self.viewport()
-        vw = max(1, viewport.width())
-        vh = max(1, viewport.height())
+        vw = max(1.0, float(viewport.width()))
+        vh = max(1.0, float(viewport.height()))
         margin = self._fit_margin()
-        factor = min((vw - 2 * margin) / vw, (vh - 2 * margin) / vh)
-        factor = max(0.2, factor)
-        if factor < 1.0:
-            self.scale(factor, factor)
+        avail_w = max(1.0, vw - 2.0 * margin)
+        avail_h = max(1.0, vh - 2.0 * margin)
+        # Small photos stay at 100%; they are never enlarged into a blurry poster.
+        scale = min(avail_w / rect.width(), avail_h / rect.height(), 1.0)
+        return max(1e-4, scale)
 
     def fit_to_window(self) -> None:
         if self._item is None:
             return
+        scale = self._fit_scale()
         self.resetTransform()
-        self.fitInView(self._scene.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
-        # Small photos are shown at 100%, never enlarged into a blurry poster.
-        if self.transform().m11() > 1.0:
-            self.resetTransform()
-        else:
-            self._apply_fit_margin()
+        self.scale(scale, scale)
+        self._scale = max(1e-6, scale)
         self.fit_mode = True
-        self._scale = max(1e-6, self.transform().m11())
+        self.centerOn(self._item.sceneBoundingRect().center())
         self._rebuild_mipmap()
         self._apply_display_pixmap()
+        self._update_cursor()
         self._emit_zoom()
         self.viewport().update()
 
@@ -247,10 +741,50 @@ class ZoomView(QGraphicsView):
         if self._item is None:
             return
         self.resetTransform()
+        self.scale(1.0, 1.0)
         self._scale = 1.0
         self.fit_mode = False
+        self.centerOn(self._item.sceneBoundingRect().center())
+        self._rebuild_mipmap()
         self._apply_display_pixmap()
-        self.centerOn(self._item)
+        self._update_cursor()
+        self._emit_zoom()
+        self.viewport().update()
+
+    def _apply_scale_around(
+        self, scale: float, anchor_scene: QPointF, anchor_view: QPointF
+    ) -> None:
+        # NoAnchor while transforming: the anchor point is managed manually.
+        previous_anchor = self.transformationAnchor()
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
+        try:
+            self.resetTransform()
+            self.scale(scale, scale)
+            self._scale = scale
+            self.fit_mode = False
+            # Keep the scene point under the cursor / view centre stationary.
+            viewport_center = QPointF(
+                self.viewport().rect().center().x(),
+                self.viewport().rect().center().y(),
+            )
+            new_center = anchor_scene - (anchor_view - viewport_center) / scale
+            self.centerOn(new_center)
+            self._rebuild_mipmap()
+            self._apply_display_pixmap()
+            self.centerOn(new_center)
+            # ``centerOn`` snaps to the scrollbars' integer pixel grid; fold
+            # the remaining sub-pixel error into the view transform so the
+            # anchor stays *exactly* under the cursor across zoom steps.
+            # ``translate`` operates in scene units, hence the /scale.
+            mapped = self.viewportTransform().map(anchor_scene)
+            err = QPointF(
+                mapped.x() - anchor_view.x(), mapped.y() - anchor_view.y()
+            )
+            if not err.isNull():
+                self.translate(-err.x() / scale, -err.y() / scale)
+        finally:
+            self.setTransformationAnchor(previous_anchor)
+        self._update_cursor()
         self._emit_zoom()
         self.viewport().update()
 
@@ -258,34 +792,117 @@ class ZoomView(QGraphicsView):
         self,
         scale: float,
         anchor: Optional[QGraphicsView.ViewportAnchor] = None,
+        *,
+        focus: Optional[QPointF] = None,
     ) -> None:
         if self._item is None:
             return
         scale = max(_MIN_SCALE, min(_MAX_SCALE, float(scale)))
         if abs(scale - self._scale) / max(scale, 1e-9) < 1e-4:
             return
-        previous_anchor = self.transformationAnchor()
-        if anchor is not None:
-            self.setTransformationAnchor(anchor)
-        try:
-            factor = scale / self._scale
-            self.scale(factor, factor)
-            self._scale = scale
-            self.fit_mode = False
-            self._apply_display_pixmap()
-        finally:
-            self.setTransformationAnchor(previous_anchor)
-        self._emit_zoom()
-        self.viewport().update()
 
-    def zoom_by(self, factor: float) -> None:
-        self.zoom_to(self._scale * factor)
+        viewport = self.viewport()
+        if focus is not None:
+            anchor_view = QPointF(focus)
+        elif anchor == QGraphicsView.ViewportAnchor.AnchorUnderMouse:
+            anchor_view = QPointF(viewport.mapFromGlobal(QCursor.pos()))
+        else:
+            # Buttons, slider and keyboard zoom around the view centre —
+            # never around a cursor that merely happens to rest on a button.
+            anchor_view = QPointF(viewport.rect().center())
+
+        # mapToScene() would round to pixels; use the exact float mapping so
+        # the anchor never drifts by half a pixel between zoom steps.
+        anchor_scene = self._map_to_scene_exact(anchor_view)
+        self._apply_scale_around(scale, anchor_scene, anchor_view)
+
+    def _map_to_scene_exact(self, view_point: QPointF) -> QPointF:
+        inv, ok = self.viewportTransform().inverted()
+        if not ok:
+            return self.mapToScene(view_point.toPoint())
+        return inv.map(view_point)
+
+    def zoom_by(
+        self,
+        factor: float,
+        anchor: Optional[QGraphicsView.ViewportAnchor] = None,
+        *,
+        focus: Optional[QPointF] = None,
+    ) -> None:
+        self.zoom_to(self._scale * factor, anchor=anchor, focus=focus)
+
+    def zoom_at(self, factor: float, pos: QPointF) -> None:
+        """Zoom by *factor* keeping the scene point under *pos* fixed."""
+        self.zoom_by(factor, focus=pos)
 
     def zoom_percent(self) -> int:
         return round(self._scale * 100)
 
     def _emit_zoom(self) -> None:
         self.zoomed.emit(self.zoom_percent())
+
+    # -- rotation ----------------------------------------------------------
+    def rotate_by(self, degrees: float) -> None:
+        if self._item is None:
+            return
+        angle = (self._rotation + float(degrees)) % 360.0
+        if abs(angle - self._rotation) < 1e-6:
+            return
+        old_center = self._map_to_scene_exact(
+            QPointF(self.viewport().rect().center())
+        )
+        self._rotation = angle
+        self._apply_item_transform()
+        if self.fit_mode:
+            self.fit_to_window()
+        else:
+            current_scale = self._scale
+            self.resetTransform()
+            self.scale(current_scale, current_scale)
+            self._scale = current_scale
+            self.centerOn(old_center)
+            self._rebuild_mipmap()
+            self._apply_display_pixmap()
+            self.centerOn(old_center)
+            self._update_cursor()
+            self._emit_zoom()
+            self.viewport().update()
+
+    def set_rotation(self, degrees: float) -> None:
+        if self._item is None:
+            self._rotation = 0.0
+            return
+        self.rotate_by(float(degrees) % 360.0 - self._rotation)
+
+    def rotate_left(self) -> None:
+        self.rotate_by(-90)
+
+    def rotate_right(self) -> None:
+        self.rotate_by(90)
+
+    # -- geometry helpers --------------------------------------------------
+    def visible_photo_rect(self) -> QRectF:
+        """Photo bounds in viewport coordinates clipped to the visible area."""
+        if self._item is None:
+            return QRectF()
+        mapped = self.mapFromScene(self._item.sceneBoundingRect()).boundingRect()
+        return QRectF(mapped.intersected(self.viewport().rect()))
+
+    def _is_pannable(self) -> bool:
+        if self._item is None or self._scale <= 0.0:
+            return False
+        rect = self._item.sceneBoundingRect()
+        vp = self.viewport().rect()
+        return (
+            rect.width() * self._scale > vp.width() + 1.0
+            or rect.height() * self._scale > vp.height() + 1.0
+        )
+
+    def _update_cursor(self) -> None:
+        if self._is_pannable():
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.viewport().unsetCursor()
 
     # -- painting ----------------------------------------------------------
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
@@ -316,18 +933,39 @@ class ZoomView(QGraphicsView):
     def wheelEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         if not self.has_image():
             return
-        delta = event.angleDelta().y()
+        delta = event.angleDelta().y() or event.angleDelta().x()
         if delta:
             # A continuous factor keeps trackpads gentle and mouse wheels
-            # decisive without the old jarring 20% jumps.
+            # decisive without jarring jumps.  Zoom stays anchored under the
+            # cursor, just like Quick Look.
             factor = _WHEEL_ZOOM ** delta
-            self.zoom_by(max(0.5, min(2.0, factor)))
+            factor = max(0.5, min(2.0, factor))
+            pos = QPointF(event.position())
+            self.zoom_by(factor, focus=pos)
         event.accept()
+
+    def event(self, event) -> bool:  # noqa: N802 (Qt naming)
+        if event.type() == QEvent.Type.NativeGesture:
+            try:
+                if (
+                    event.gestureType()
+                    == Qt.NativeGestureType.ZoomNativeGesture
+                    and self.has_image()
+                ):
+                    factor = max(0.5, min(2.0, 1.0 + float(event.value())))
+                    self.zoom_by(factor, focus=QPointF(event.position()))
+                    event.accept()
+                    return True
+            except Exception:
+                pass
+        return super().event(event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().resizeEvent(event)
         if self.fit_mode:
             self.fit_to_window()
+        else:
+            self._update_cursor()
 
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         if self.fit_mode:
@@ -335,9 +973,13 @@ class ZoomView(QGraphicsView):
         else:
             self.fit_to_window()
 
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().mouseReleaseEvent(event)
+        self._update_cursor()
+
 
 class ImageViewer(QDialog):
-    """Modal viewer for one photo with next/previous navigation."""
+    """Lightweight Quick Look-style viewer with next/previous navigation."""
 
     def __init__(
         self,
@@ -346,15 +988,21 @@ class ImageViewer(QDialog):
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
-        self._photos = photos
-        self._index = max(0, min(index, len(photos) - 1))
+        self._photos = list(photos)
+        self._index = (
+            max(0, min(index, len(self._photos) - 1)) if self._photos else 0
+        )
         self._settings = QSettings("Pazik", "PazikManager")
         self._syncing_zoom = False
         self._footer_floating = False
         self._was_maximized = False
         self._load_scheduled = False
         self._loaded_index: Optional[int] = None
+        self._rotations: dict[int, float] = {}
+        self._last_hover_pos: Optional[QPoint] = None
+        self._carousel_enabled = self._read_carousel_setting()
 
+        self.setObjectName("PhotoViewer")
         self.setWindowTitle("Просмотр фотографии")
         self.setModal(False)
         self.setMinimumSize(720, 480)
@@ -370,33 +1018,69 @@ class ImageViewer(QDialog):
         self._root_layout.setContentsMargins(0, 0, 0, 0)
         self._root_layout.setSpacing(0)
 
-        self.header = GlassSurface(role="viewer_header")
+        self.view = ZoomView(self)
+        self._root_layout.addWidget(self.view, 1)
+
+        # Floating title pill (no opaque header bar).
+        self.header = _OverlaySurface(
+            self, radius=16.0, dark_alpha=150, light_alpha=180
+        )
         self.header.setObjectName("ViewerHeader")
         header_l = QHBoxLayout(self.header)
-        header_l.setContentsMargins(16, 10, 16, 10)
+        header_l.setContentsMargins(14, 5, 14, 5)
         header_l.setSpacing(10)
         self.title = QLabel()
         self.title.setObjectName("ViewerTitle")
+        self.title.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         header_l.addWidget(self.title, 1)
         self.counter = QLabel()
-        self.counter.setObjectName("Muted")
+        self.counter.setObjectName("ViewerMeta")
+        self.counter.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         header_l.addWidget(self.counter)
-        self._root_layout.addWidget(self.header)
 
-        self.view = ZoomView()
-        self._root_layout.addWidget(self.view, 1)
-
-        self.footer = GlassSurface(role="viewer_footer")
+        # Floating lightweight tool capsule.
+        self.footer = _OverlaySurface(
+            self, radius=20.0, dark_alpha=188, light_alpha=214
+        )
         self.footer.setObjectName("ViewerFooter")
         self._build_footer()
-        self._root_layout.addWidget(self.footer)
+
+        # Bottom filmstrip carousel (toggleable).
+        self.carousel = ThumbnailCarousel(self)
+        self.carousel_widget = self.carousel
+        self.carousel.setObjectName("ViewerCarousel")
+        self.carousel.photo_selected.connect(self._on_carousel_selected)
+        self.carousel.setVisible(self._carousel_enabled)
+
+        # Hover arrows near the left/right edges of the photo.
+        self.prev_btn = EdgeArrowButton(-1, "Предыдущая (←)", self)
+        self.next_btn = EdgeArrowButton(1, "Следующая (→)", self)
+        self.prev_arrow = self.prev_btn
+        self.next_arrow = self.next_btn
+        self.prev_btn.clicked.connect(lambda: self.navigate(-1))
+        self.next_btn.clicked.connect(lambda: self.navigate(1))
+        self.prev_btn.hide()
+        self.next_btn.hide()
 
         self._overlay_timer = QTimer(self)
         self._overlay_timer.setSingleShot(True)
         self._overlay_timer.setInterval(_OVERLAY_TIMEOUT_MS)
         self._overlay_timer.timeout.connect(self._hide_overlay)
 
-        for watched in (self, self.view, self.view.viewport(), self.footer):
+        for watched in (
+            self,
+            self.view,
+            self.view.viewport(),
+            self.header,
+            self.footer,
+            self.carousel,
+            self.prev_btn,
+            self.next_btn,
+        ):
             watched.installEventFilter(self)
 
         for keys, slot in (
@@ -407,54 +1091,52 @@ class ImageViewer(QDialog):
             (QKeySequence(Qt.Key.Key_F11), self._toggle_fullscreen),
             (QKeySequence(Qt.Key.Key_0), self.view.fit_to_window),
             (QKeySequence(Qt.Key.Key_1), self.view.actual_size),
+            (QKeySequence(Qt.Key.Key_R), self.rotate_right),
+            (QKeySequence("Shift+R"), self.rotate_left),
+            (QKeySequence(Qt.Key.Key_C), self.toggle_carousel),
         ):
             shortcut = QShortcut(keys, self)
-            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.setContext(
+                Qt.ShortcutContext.WidgetWithChildrenShortcut
+            )
             shortcut.activated.connect(slot)
 
         self.view.zoomed.connect(self._on_view_zoomed)
+        self.view.horizontalScrollBar().valueChanged.connect(
+            self._on_view_scrolled
+        )
+        self.view.verticalScrollBar().valueChanged.connect(
+            self._on_view_scrolled
+        )
         self._refresh_icons(theme_manager().palette)
         theme_manager().changed.connect(self._on_theme_changed)
 
-        self.set_photos(photos, index)
+        self._set_zoom_enabled(False)
+        self._apply_layout_margins()
+        self.set_photos(self._photos, self._index)
 
-    def set_photos(self, photos: list[Photo], index: int = 0) -> None:
-        """Switch the viewer to *photos* at *index* and reload the image."""
-        self._photos = photos
-        self._index = max(0, min(index, len(photos) - 1))
-        self._loaded_index = None
-        self._update_header()
-        if self._photos:
-            self._set_placeholder("Загрузка…")
-            self._schedule_load()
-        else:
-            self._load()
+    # -- chrome ------------------------------------------------------------
+    def _read_carousel_setting(self) -> bool:
+        value = self._settings.value("viewer/carousel_visible", True)
+        if isinstance(value, str):
+            return value.strip().lower() not in ("false", "0", "no", "off")
+        return bool(value)
 
     def _build_footer(self) -> None:
         footer_l = QHBoxLayout(self.footer)
-        footer_l.setContentsMargins(12, 9, 12, 9)
-        footer_l.setSpacing(7)
-
-        self.prev_btn = self._icon_button(
-            "Предыдущая (←)", lambda: self.navigate(-1)
-        )
-        footer_l.addWidget(self.prev_btn)
-        self.next_btn = self._icon_button(
-            "Следующая (→)", lambda: self.navigate(1)
-        )
-        footer_l.addWidget(self.next_btn)
+        footer_l.setContentsMargins(10, 6, 10, 6)
+        footer_l.setSpacing(3)
 
         self.zoom_out_btn = self._icon_button(
-            "Уменьшить (−)", lambda: self.view.zoom_by(1 / 1.25), size=32
+            "Уменьшить (−)", lambda: self.view.zoom_by(1 / 1.25)
         )
         footer_l.addWidget(self.zoom_out_btn)
 
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
-        self.zoom_slider.setObjectName("ZoomSlider")
+        self.zoom_slider.setObjectName("ViewerZoomSlider")
         self.zoom_slider.setRange(0, _SLIDER_RANGE)
         self.zoom_slider.setValue(_scale_to_slider(1.0))
-        self.zoom_slider.setFixedWidth(150)
-        self.zoom_slider.setMinimumWidth(110)
+        self.zoom_slider.setFixedWidth(110)
         self.zoom_slider.setSingleStep(8)
         self.zoom_slider.setPageStep(90)
         self.zoom_slider.setToolTip("Масштаб фотографии")
@@ -462,7 +1144,21 @@ class ImageViewer(QDialog):
         self.zoom_slider.valueChanged.connect(self._on_zoom_slider)
         footer_l.addWidget(self.zoom_slider)
 
-        self.fit_btn = QPushButton("По размеру")
+        self.zoom_label = QLabel()
+        self.zoom_label.setObjectName("ViewerZoomValue")
+        self.zoom_label.setFixedWidth(42)
+        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_label.setToolTip("Масштаб · 0 — вписать, 1 — 100%")
+        footer_l.addWidget(self.zoom_label)
+
+        self.zoom_in_btn = self._icon_button(
+            "Увеличить (+)", lambda: self.view.zoom_by(1.25)
+        )
+        footer_l.addWidget(self.zoom_in_btn)
+
+        footer_l.addSpacing(5)
+
+        self.fit_btn = QPushButton("Вписать")
         self.fit_btn.setObjectName("CompactGhost")
         self.fit_btn.setToolTip("Подогнать к окну (0)")
         self.fit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -476,33 +1172,40 @@ class ImageViewer(QDialog):
         self.actual_btn.clicked.connect(self.view.actual_size)
         footer_l.addWidget(self.actual_btn)
 
-        self.zoom_in_btn = self._icon_button(
-            "Увеличить (+)", lambda: self.view.zoom_by(1.25), size=32
+        footer_l.addSpacing(5)
+
+        self.rotate_left_btn = self._icon_button(
+            "Повернуть влево (Shift+R)", self.rotate_left
         )
-        footer_l.addWidget(self.zoom_in_btn)
+        footer_l.addWidget(self.rotate_left_btn)
 
-        self.zoom_label = QLabel()
-        self.zoom_label.setObjectName("Muted")
-        self.zoom_label.setMinimumWidth(42)
-        footer_l.addWidget(self.zoom_label)
+        self.rotate_right_btn = self._icon_button(
+            "Повернуть вправо (R)", self.rotate_right
+        )
+        self.rotate_btn = self.rotate_right_btn
+        footer_l.addWidget(self.rotate_right_btn)
 
-        footer_l.addStretch(1)
+        footer_l.addSpacing(5)
+
+        self.carousel_btn = self._icon_button(
+            "Лента миниатюр (C)", self._on_carousel_button
+        )
+        self.carousel_btn.setCheckable(True)
+        self.carousel_btn.setChecked(self._carousel_enabled)
+        footer_l.addWidget(self.carousel_btn)
 
         self.fullscreen_btn = self._icon_button(
             "Полноэкранный режим (F11)", self._toggle_fullscreen
         )
         footer_l.addWidget(self.fullscreen_btn)
 
-        self.close_btn = QPushButton("Закрыть")
-        self.close_btn.setObjectName("CompactGhost")
-        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.close_btn.clicked.connect(self.accept)
+        self.close_btn = self._icon_button("Закрыть (Esc)", self.accept)
         footer_l.addWidget(self.close_btn)
 
     @staticmethod
-    def _icon_button(tooltip: str, slot, size: int = 34) -> QPushButton:
+    def _icon_button(tooltip: str, slot, size: int = 32) -> QPushButton:
         button = QPushButton()
-        button.setObjectName("IconButton")
+        button.setObjectName("ViewerToolButton")
         button.setIconSize(QSize(16, 16))
         button.setFixedSize(size, 32)
         button.setToolTip(tooltip)
@@ -510,6 +1213,46 @@ class ImageViewer(QDialog):
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.clicked.connect(slot)
         return button
+
+    def _refresh_icons(self, palette: ThemePalette) -> None:
+        self.zoom_out_btn.setIcon(icons.zoom_out_icon(palette.text))
+        self.zoom_in_btn.setIcon(icons.zoom_in_icon(palette.text))
+        self.rotate_left_btn.setIcon(icons.rotate_left_icon(palette.text))
+        self.rotate_right_btn.setIcon(icons.rotate_right_icon(palette.text))
+        self.carousel_btn.setIcon(
+            icons.filmstrip_icon(
+                palette.accent if self._carousel_enabled else palette.text
+            )
+        )
+        self.fullscreen_btn.setIcon(icons.fullscreen_icon(palette.text))
+        self.close_btn.setIcon(icons.clear_icon(palette.text))
+
+    # -- photo set ---------------------------------------------------------
+    def set_photos(self, photos: list[Photo], index: int = 0) -> None:
+        """Switch the viewer to *photos* at *index* and reload the image."""
+        self._photos = list(photos)
+        self._index = (
+            max(0, min(index, len(self._photos) - 1)) if self._photos else 0
+        )
+        self._loaded_index = None
+        self._rotations = {}
+        self._last_hover_pos = None
+        self.prev_btn.hide()
+        self.next_btn.hide()
+        self._update_header()
+        self.carousel.set_photos(self._photos, self._index)
+        if self._photos:
+            self._set_placeholder("Загрузка…")
+            self._schedule_load()
+        else:
+            self._load()
+
+    def _on_view_zoomed(self, _percent: int) -> None:
+        self._sync_zoom_controls()
+        self._reposition_arrows()
+
+    def _on_view_scrolled(self, _value: int) -> None:
+        self._reposition_arrows()
 
     def _restore_size(self, portrait: bool = False) -> None:
         try:
@@ -529,29 +1272,27 @@ class ImageViewer(QDialog):
             max(720, min(width, 10000)), max(480, min(height, 10000))
         )
 
-    def _refresh_icons(self, palette: ThemePalette) -> None:
-        self.prev_btn.setIcon(icons.chevron_left_icon(palette.text))
-        self.next_btn.setIcon(icons.chevron_right_icon(palette.text))
-        self.zoom_out_btn.setIcon(icons.zoom_out_icon(palette.text))
-        self.zoom_in_btn.setIcon(icons.zoom_in_icon(palette.text))
-        self.fullscreen_btn.setIcon(icons.fullscreen_icon(palette.text))
-
     def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
         self._refresh_icons(palette)
         self.view.viewport().update()
+        self.update()
         apply_win11_window_chrome(self, config.is_dark)
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
         cfg = theme_manager().config
         apply_win11_window_chrome(self, cfg.is_dark)
+        self._apply_layout_margins()
+        self._position_overlays()
         self.raise_()
         self.activateWindow()
 
-    # -- zoom controls -----------------------------------------------------
-    def _on_view_zoomed(self, _percent: int) -> None:
-        self._sync_zoom_controls()
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(theme_manager().palette.viewer_bg))
+        painter.end()
 
+    # -- zoom controls -----------------------------------------------------
     def _sync_zoom_controls(self) -> None:
         scale = self.view.scale_factor()
         self.zoom_label.setText(f"{round(scale * 100)}%")
@@ -576,8 +1317,242 @@ class ImageViewer(QDialog):
             self.zoom_out_btn,
             self.fit_btn,
             self.actual_btn,
+            self.rotate_left_btn,
+            self.rotate_right_btn,
         ):
             widget.setEnabled(enabled)
+
+    # -- rotation ----------------------------------------------------------
+    def rotate_right(self) -> None:
+        self._rotate(90)
+
+    def rotate_left(self) -> None:
+        self._rotate(-90)
+
+    def rotate_cw(self) -> None:
+        self.rotate_right()
+
+    def rotate_ccw(self) -> None:
+        self.rotate_left()
+
+    def _rotate(self, delta: int) -> None:
+        if not self.view.has_image() or not self._photos:
+            return
+        photo = self._photos[self._index]
+        angle = (self.view.rotation() + delta) % 360
+        self._rotations[photo.id] = float(angle)
+        self.view.rotate_by(delta)
+        self._sync_zoom_controls()
+        self._reposition_arrows()
+        self._refresh_arrows()
+        if self.isFullScreen():
+            self._show_overlay()
+
+    # -- carousel ----------------------------------------------------------
+    def _on_carousel_button(self, checked: bool) -> None:
+        self.set_carousel_visible(bool(checked))
+
+    def set_carousel_visible(self, visible: bool) -> None:
+        visible = bool(visible)
+        if visible == self._carousel_enabled:
+            self.carousel_btn.blockSignals(True)
+            self.carousel_btn.setChecked(visible)
+            self.carousel_btn.blockSignals(False)
+            return
+        self._carousel_enabled = visible
+        self.carousel_btn.blockSignals(True)
+        self.carousel_btn.setChecked(visible)
+        self.carousel_btn.blockSignals(False)
+        self._settings.setValue("viewer/carousel_visible", visible)
+        self._refresh_icons(theme_manager().palette)
+        if self.isFullScreen():
+            if visible:
+                self.carousel.show()
+                self.carousel.raise_()
+            else:
+                self.carousel.hide()
+        else:
+            self.carousel.setVisible(visible)
+        self._apply_layout_margins()
+        if self.view.fit_mode:
+            self.view.fit_to_window()
+        self._position_overlays()
+        self._refresh_arrows()
+        if self.isFullScreen():
+            self._show_overlay()
+
+    def toggle_carousel(self) -> None:
+        self.set_carousel_visible(not self._carousel_enabled)
+
+    def is_carousel_visible(self) -> bool:
+        return self._carousel_enabled
+
+    @property
+    def carousel_visible(self) -> bool:
+        return self._carousel_enabled
+
+    def _on_carousel_selected(self, index: int) -> None:
+        if index == self._index:
+            return
+        self.navigate(index - self._index)
+
+    def _update_carousel(self, animate: bool = True) -> None:
+        self.carousel.set_current(self._index, animate=animate)
+
+    # -- overlay layout ----------------------------------------------------
+    def _header_height(self) -> int:
+        return max(30, self.header.sizeHint().height())
+
+    def _footer_metrics(self) -> tuple[int, int]:
+        hint = self.footer.sizeHint()
+        width = min(max(_FOOTER_MIN_WIDTH, hint.width()), max(260, self.width() - 32))
+        height = max(38, hint.height())
+        return width, height
+
+    def _apply_layout_margins(self) -> None:
+        if self.isFullScreen():
+            self._root_layout.setContentsMargins(0, 0, 0, 0)
+            self._root_layout.activate()
+            return
+        top = _OVERLAY_EDGE_PAD + self._header_height() + _HEADER_GAP
+        _, footer_h = self._footer_metrics()
+        bottom = _FOOTER_PAD + footer_h + _OVERLAY_GAP
+        if self._carousel_enabled:
+            bottom += self.carousel.height() + _OVERLAY_GAP
+        self._root_layout.setContentsMargins(0, top, 0, bottom)
+        self._root_layout.activate()
+
+    def _position_footer(self) -> None:
+        width, height = self._footer_metrics()
+        x = (self.width() - width) // 2
+        if self.isFullScreen():
+            y = self.height() - height - 22
+        else:
+            y = self.height() - height - _FOOTER_PAD
+        self.footer.setGeometry(x, y, width, height)
+
+    def _position_carousel(self) -> None:
+        avail = max(_CAROUSEL_MIN_WIDTH, self.width() - 64)
+        desired = int(self.carousel.content_width() + 2 * 12 + 16)
+        width = min(_CAROUSEL_MAX_WIDTH, avail, max(_CAROUSEL_MIN_WIDTH, desired))
+        height = self.carousel.height()
+        x = (self.width() - width) // 2
+        base_footer_top = (
+            self.height() - self._footer_metrics()[1] - (22 if self.isFullScreen() else _FOOTER_PAD)
+        )
+        y = base_footer_top - _OVERLAY_GAP - height
+        self.carousel.setGeometry(x, y, width, height)
+
+    def _position_header(self) -> None:
+        hint = self.header.sizeHint()
+        width = min(
+            max(140, hint.width()),
+            max(160, min(_HEADER_MAX_WIDTH, self.width() - 40)),
+        )
+        height = self._header_height()
+        self.header.setGeometry(
+            (self.width() - width) // 2, _OVERLAY_EDGE_PAD, width, height
+        )
+
+    def _position_overlays(self) -> None:
+        self._position_footer()
+        self._position_carousel()
+        if not self.isFullScreen():
+            self._position_header()
+        self.footer.raise_()
+        self.carousel.raise_()
+        self.header.raise_()
+        self.prev_btn.raise_()
+        self.next_btn.raise_()
+        self._reposition_arrows()
+
+    def _position_footer_legacy(self) -> None:
+        """Kept for compatibility with older callers/tests."""
+        self._position_overlays()
+
+    # -- hover arrows ------------------------------------------------------
+    def _reposition_arrows(self) -> None:
+        if not self.view.has_image():
+            return
+        photo_rect = self.view.visible_photo_rect()
+        if photo_rect.isEmpty():
+            return
+        vp = self.view.viewport()
+        vw = max(1, vp.width())
+        vh = max(1, vp.height())
+        size = self.prev_btn.width()
+        origin = vp.mapTo(self, QPoint(0, 0))
+
+        cy = photo_rect.center().y()
+        cy = max(size / 2.0 + 12.0, min(vh - size / 2.0 - 12.0, cy))
+
+        left_x = photo_rect.left() + _ARROW_EDGE_GAP
+        left_x = max(12.0, min(vw / 2.0 - size - 4.0, left_x))
+        right_x = photo_rect.right() - _ARROW_EDGE_GAP - size
+        right_x = min(vw - size - 12.0, max(vw / 2.0 + 4.0, right_x))
+
+        self.prev_btn.move(
+            origin.x() + round(left_x), origin.y() + round(cy - size / 2.0)
+        )
+        self.next_btn.move(
+            origin.x() + round(right_x), origin.y() + round(cy - size / 2.0)
+        )
+
+    def _update_arrow_hover(self, pos: Optional[QPoint]) -> None:
+        self._last_hover_pos = pos
+        if pos is None or not self.view.has_image() or not self._photos:
+            self.prev_btn.hide()
+            self.next_btn.hide()
+            return
+        vp = self.view.viewport()
+        if not vp.rect().contains(pos):
+            if self.prev_btn.underMouse() or self.next_btn.underMouse():
+                return
+            self.prev_btn.hide()
+            self.next_btn.hide()
+            return
+        photo_rect = self.view.visible_photo_rect()
+        if photo_rect.isEmpty():
+            self.prev_btn.hide()
+            self.next_btn.hide()
+            return
+
+        vw = max(1, vp.width())
+        edge_pad = max(64.0, min(130.0, photo_rect.width() * 0.16))
+        left_hot = pos.x() <= max(photo_rect.left() + edge_pad, 58.0)
+        right_hot = pos.x() >= min(photo_rect.right() - edge_pad, vw - 58.0)
+        left_hot = left_hot or pos.x() <= 46.0
+        right_hot = right_hot or pos.x() >= vw - 46.0
+
+        can_prev = self._index > 0
+        can_next = self._index < len(self._photos) - 1
+        self.prev_btn.setEnabled(can_prev)
+        self.next_btn.setEnabled(can_next)
+        show_prev = can_prev and left_hot
+        show_next = can_next and right_hot
+
+        if show_prev:
+            self.prev_btn.show()
+            self.prev_btn.raise_()
+        else:
+            self.prev_btn.hide()
+        if show_next:
+            self.next_btn.show()
+            self.next_btn.raise_()
+        else:
+            self.next_btn.hide()
+
+    def _refresh_arrows(self) -> None:
+        if self.prev_btn.underMouse() or self.next_btn.underMouse():
+            # Keep the arrow visible while the pointer is on the button itself.
+            if self.view.has_image():
+                self._reposition_arrows()
+            return
+        if not self.view.has_image() or not self.view.viewport().underMouse():
+            self._update_arrow_hover(None)
+            return
+        pos = self.view.viewport().mapFromGlobal(QCursor.pos())
+        self._update_arrow_hover(pos)
 
     # -- navigation --------------------------------------------------------
     def navigate(self, delta: int) -> None:
@@ -585,6 +1560,7 @@ class ImageViewer(QDialog):
         if 0 <= new_index < len(self._photos):
             self._index = new_index
             self._update_header()
+            self._update_carousel(animate=True)
             if self._loaded_index != new_index:
                 self._set_placeholder("Загрузка…")
                 self._schedule_load()
@@ -597,7 +1573,10 @@ class ImageViewer(QDialog):
     def _update_header(self) -> None:
         if not self._photos:
             self.title.setText("Нет фотографии")
+            self.title.setToolTip("")
             self.counter.setText("")
+            self.prev_btn.setEnabled(False)
+            self.next_btn.setEnabled(False)
             return
         photo = self._photos[self._index]
         self.title.setText(photo.file_name)
@@ -606,6 +1585,8 @@ class ImageViewer(QDialog):
         self.counter.setText(f"{self._index + 1} / {len(self._photos)}")
         self.prev_btn.setEnabled(self._index > 0)
         self.next_btn.setEnabled(self._index < len(self._photos) - 1)
+        if not self.isFullScreen():
+            self._position_header()
 
     def _load(self) -> None:
         self._load_scheduled = False
@@ -639,10 +1620,16 @@ class ImageViewer(QDialog):
             return
 
         self._update_header()
+        rotation = self._rotations.get(photo.id, 0.0)
         self.view.set_pixmap(pixmap)
+        if rotation:
+            self.view.set_rotation(rotation)
         self._restore_size(portrait=photo.is_portrait)
+        self._apply_layout_margins()
+        self._position_overlays()
         self._set_zoom_enabled(True)
         self._sync_zoom_controls()
+        self._refresh_arrows()
         self.view.setFocus()
 
     def _load_pixmap(self, photo: Photo) -> Optional[QPixmap]:
@@ -681,7 +1668,13 @@ class ImageViewer(QDialog):
         self.zoom_label.setText("")
         self._set_zoom_enabled(False)
         self.title.setText(text)
-        self.counter.setText(f"{self._index + 1} / {len(self._photos)}")
+        self.counter.setText(
+            f"{self._index + 1} / {len(self._photos)}" if self._photos else ""
+        )
+        self.prev_btn.hide()
+        self.next_btn.hide()
+        if not self.isFullScreen():
+            self._position_header()
 
     # -- fullscreen --------------------------------------------------------
     def _toggle_fullscreen(self) -> None:
@@ -695,11 +1688,16 @@ class ImageViewer(QDialog):
             return
         self._was_maximized = self.isMaximized()
         self.header.hide()
+        self._root_layout.setContentsMargins(0, 0, 0, 0)
+        self._root_layout.activate()
         self.view.set_presentation(True)
-        self._float_footer()
+        self._footer_floating = True
+        self.footer.show()
+        self.carousel.setVisible(self._carousel_enabled)
         self.fullscreen_btn.setToolTip("Выйти из полноэкранного режима (F11)")
         self.fullscreen_btn.setAccessibleName("Выйти из полноэкранного режима")
         self.showFullScreen()
+        self._position_overlays()
         self.view.setFocus()
         self._show_overlay()
 
@@ -708,54 +1706,55 @@ class ImageViewer(QDialog):
             return
         self._overlay_timer.stop()
         self._footer_floating = False
-        self.footer.hide()
-        self.footer.set_corner_radius(0)
-        self._root_layout.addWidget(self.footer)
-        self.footer.show()
         self.header.show()
         self.view.set_presentation(False)
+        self.footer.show()
+        self.carousel.setVisible(self._carousel_enabled)
         self.fullscreen_btn.setToolTip("Полноэкранный режим (F11)")
         self.fullscreen_btn.setAccessibleName("Полноэкранный режим")
         self.showNormal()
         if self._was_maximized:
             self.showMaximized()
+        self._apply_layout_margins()
+        self._position_overlays()
         self.view.setFocus()
         self._sync_zoom_controls()
 
     def _float_footer(self) -> None:
-        self._root_layout.removeWidget(self.footer)
-        self.footer.setParent(self)
-        self.footer.set_corner_radius(RADIUS_MENU)
         self._footer_floating = True
         self.footer.show()
         self.footer.raise_()
         self._position_footer()
 
-    def _position_footer(self) -> None:
-        if not self._footer_floating:
-            return
-        hint = self.footer.sizeHint()
-        width = min(max(680, hint.width()), max(320, self.width() - 48))
-        height = max(48, hint.height())
-        x = (self.width() - width) // 2
-        y = max(16, self.height() - height - 24)
-        self.footer.setGeometry(x, y, width, height)
+    def _position_footer_impl(self) -> None:
+        if self._footer_floating:
+            self._position_footer()
 
     def _show_overlay(self) -> None:
         if not self.isFullScreen():
             return
-        self._position_footer()
+        self._position_overlays()
         self.footer.show()
         self.footer.raise_()
+        if self._carousel_enabled:
+            self.carousel.show()
+            self.carousel.raise_()
+        if self.view.has_image() and self._last_hover_pos is not None:
+            self._update_arrow_hover(self._last_hover_pos)
         self._overlay_timer.start()
 
     def _hide_overlay(self) -> None:
         if not self.isFullScreen():
             return
-        if self.footer.underMouse():
+        if self.footer.underMouse() or (
+            self._carousel_enabled and self.carousel.underMouse()
+        ):
             self._overlay_timer.start()
             return
         self.footer.hide()
+        self.carousel.hide()
+        self.prev_btn.hide()
+        self.next_btn.hide()
 
     def _on_escape(self) -> None:
         if self.isFullScreen():
@@ -764,7 +1763,21 @@ class ImageViewer(QDialog):
             self.reject()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt naming)
-        if self.isFullScreen() and event.type() in (
+        etype = event.type()
+        if obj is self.view.viewport():
+            if etype == QEvent.Type.MouseMove:
+                try:
+                    pos = event.position().toPoint()
+                except AttributeError:
+                    pos = event.pos()
+                self._update_arrow_hover(pos)
+            elif etype in (QEvent.Type.Enter, QEvent.Type.Leave):
+                QTimer.singleShot(0, self._refresh_arrows)
+        elif obj in (self.prev_btn, self.next_btn):
+            if etype == QEvent.Type.Leave:
+                QTimer.singleShot(0, self._refresh_arrows)
+
+        if self.isFullScreen() and etype in (
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress,
             QEvent.Type.Wheel,
@@ -775,8 +1788,9 @@ class ImageViewer(QDialog):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().resizeEvent(event)
-        if self._footer_floating:
-            self._position_footer()
+        if self.isFullScreen():
+            self._root_layout.setContentsMargins(0, 0, 0, 0)
+        self._position_overlays()
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         if not self.isFullScreen() and not self.isMaximized():

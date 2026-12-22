@@ -376,6 +376,8 @@ def build_stylesheet(config: ThemeConfig, palette: ThemePalette) -> str:
     )
 
     accent_focus_ring = palette.selection
+    viewer_track = _rgba(highlight if is_dark else ink, 0.16 if is_dark else 0.14)
+    viewer_fill = _rgba(highlight if is_dark else ink, 0.52 if is_dark else 0.42)
 
     return f"""
 /* Pazik Manager — neutral Fluent / soft macOS ({palette.name}) */
@@ -1551,9 +1553,83 @@ QLabel#Preview {{
 }}
 
 QLabel#ViewerTitle {{
-    font-size: {FONT_PX_BASE}px;
+    font-size: {FONT_PX_BASE_SM}px;
     font-weight: 600;
     color: {palette.text_strong};
+}}
+
+QLabel#ViewerMeta {{
+    color: {palette.muted};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 500;
+}}
+
+QLabel#ViewerZoomValue {{
+    color: {palette.text_secondary};
+    font-size: {FONT_PX_XS}px;
+    font-weight: 600;
+}}
+
+/* Lightweight, translucent Quick Look-style viewer controls. */
+QPushButton#ViewerToolButton {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    padding: 0px;
+}}
+
+QPushButton#ViewerToolButton:hover {{
+    background-color: {ghost_hover};
+}}
+
+QPushButton#ViewerToolButton:pressed {{
+    background-color: {ghost_pressed};
+}}
+
+QPushButton#ViewerToolButton:checked {{
+    background-color: {wish_accent_bg};
+    border-color: {_rgba(palette.accent_rgb, 0.28)};
+}}
+
+QPushButton#ViewerToolButton:focus {{
+    border-color: {accent_focus_ring};
+}}
+
+QPushButton#ViewerToolButton:disabled {{
+    background-color: transparent;
+}}
+
+QSlider#ViewerZoomSlider::groove:horizontal {{
+    height: 3px;
+    background: {viewer_track};
+    border-radius: 2px;
+}}
+
+QSlider#ViewerZoomSlider::sub-page:horizontal {{
+    background: {viewer_fill};
+    border-radius: 2px;
+}}
+
+QSlider#ViewerZoomSlider::handle:horizontal {{
+    background: {palette.text_strong if is_dark else palette.input_focus_bg};
+    border: 1px solid {palette.border_strong};
+    width: 12px;
+    height: 12px;
+    margin: -5px 0;
+    border-radius: 6px;
+}}
+
+QSlider#ViewerZoomSlider::handle:horizontal:hover {{
+    border-color: {palette.accent};
+}}
+
+QSlider#ViewerZoomSlider::handle:horizontal:disabled {{
+    background: {palette.control_disabled_bg};
+    border-color: {palette.border};
+}}
+
+QSlider#ViewerZoomSlider::sub-page:horizontal:disabled {{
+    background: {palette.disabled_text};
 }}
 
 QLabel#BadgeValue {{
