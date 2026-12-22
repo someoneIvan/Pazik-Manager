@@ -17,6 +17,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 pytest.importorskip("PyQt6")
 
+from PyQt6.QtCore import QPoint, QPointF, Qt  # noqa: E402
+from PyQt6.QtGui import QWheelEvent  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from core.catalog import Catalog, PhotoQuery  # noqa: E402
@@ -54,12 +56,24 @@ def test_main_window_smoke(qapp, populated):
     assert window.gallery.selected_photo_id() is not None
     assert window.photo_info.title.text() == "a.jpg"
 
-    # Zoom slider resizes gallery cells; icons stay 4:3.
-    window.zoom_slider.setValue(300)
-    assert window.gallery.icon_size() == 300
+    # Ctrl+wheel resizes gallery cells; icons stay 4:3.
+    window.gallery.set_icon_size(200)
+    wheel = QWheelEvent(
+        QPointF(10, 10),
+        QPointF(10, 10),
+        QPoint(),
+        QPoint(0, 120),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.ControlModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    window.gallery.wheelEvent(wheel)
+    assert window.gallery.icon_size() == 220
     icon = window.gallery.iconSize()
     assert abs(icon.width() / icon.height() - 4 / 3) < 0.01
-    window.zoom_slider.setValue(200)
+    window._reset_zoom()
+    assert window.gallery.icon_size() == 200
 
     window.close()
 

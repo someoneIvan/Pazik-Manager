@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, QUrl
+from PyQt6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import (
     QAction,
     QActionGroup,
@@ -38,7 +38,6 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSlider,
     QSplitter,
     QStackedWidget,
     QStatusBar,
@@ -176,14 +175,15 @@ class MainWindow(QMainWindow):
         self.top_bar.setObjectName("TopBar")
         self.top_bar.set_corner_radius(RADIUS_CARD)
         top_h = QHBoxLayout(self.top_bar)
-        top_h.setContentsMargins(14, 8, 14, 8)
-        top_h.setSpacing(9)
+        top_h.setContentsMargins(14, 9, 14, 9)
+        top_h.setSpacing(10)
 
         self.search = QLineEdit()
         self.search.setObjectName("SearchField")
         self.search.setPlaceholderText("Поиск по имени, тегу, камере…")
         self.search.setToolTip("Поиск по всей библиотеке (Ctrl+F)")
-        self.search.setMinimumWidth(160)
+        self.search.setMinimumWidth(220)
+        self.search.setFixedHeight(38)
         self._search_icon_action = self.search.addAction(
             icons.search_icon(), QLineEdit.ActionPosition.LeadingPosition
         )
@@ -198,25 +198,11 @@ class MainWindow(QMainWindow):
         self.search.textChanged.connect(self._on_search_changed)
         top_h.addWidget(self.search, 1)
 
-        self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
-        self.zoom_slider.setRange(120, 340)
-        self.zoom_slider.setSingleStep(10)
-        self.zoom_slider.setPageStep(40)
-        self.zoom_slider.setFixedWidth(110)
-        self.zoom_slider.setToolTip("Размер миниатюр")
-        try:
-            saved_zoom = int(self.settings.value("gallery/icon_size", _ZOOM_DEFAULT))
-        except (TypeError, ValueError):
-            saved_zoom = _ZOOM_DEFAULT
-        saved_zoom = max(120, min(340, saved_zoom))
-        self.zoom_slider.setValue(saved_zoom)
-        self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
-        top_h.addWidget(self.zoom_slider)
-
         self.rescan_btn = QPushButton()
-        self.rescan_btn.setObjectName("IconButton")
-        self.rescan_btn.setIconSize(QSize(16, 16))
-        self.rescan_btn.setFixedSize(36, 36)
+        self.rescan_btn.setObjectName("Ghost")
+        self.rescan_btn.setText("Обновить")
+        self.rescan_btn.setIconSize(QSize(15, 15))
+        self.rescan_btn.setFixedHeight(36)
         self.rescan_btn.setToolTip("Пересканировать библиотеки (F5)")
         self.rescan_btn.setAccessibleName("Обновить библиотеки")
         self.rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -224,17 +210,21 @@ class MainWindow(QMainWindow):
         top_h.addWidget(self.rescan_btn)
 
         self.add_btn = QPushButton("Добавить папку")
-        self.add_btn.setObjectName("Primary")
+        self.add_btn.setObjectName("Ghost")
         self.add_btn.setIconSize(QSize(15, 15))
         self.add_btn.setFixedHeight(36)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_btn.installEventFilter(self)
         self.add_btn.clicked.connect(self.add_library)
         top_h.addWidget(self.add_btn)
 
         # --- gallery ------------------------------------------------------
         self.gallery = Gallery()
-        self.gallery.set_icon_size(self.zoom_slider.value())
+        try:
+            saved_zoom = int(self.settings.value("gallery/icon_size", _ZOOM_DEFAULT))
+        except (TypeError, ValueError):
+            saved_zoom = _ZOOM_DEFAULT
+        self.gallery.set_icon_size(saved_zoom)
+        self.gallery.zoom_requested.connect(self._on_gallery_zoom_requested)
         self.gallery.photo_selected.connect(self._on_photo_selected)
         self.gallery.photo_activated.connect(self._open_viewer)
         self.gallery.context_action.connect(self._on_gallery_context_action)
@@ -560,17 +550,16 @@ class MainWindow(QMainWindow):
             self._on_gallery_context_action(ACTION_COPY_PATH, photo_id)
 
     def _zoom_in(self) -> None:
-        self.zoom_slider.setValue(
-            min(self.zoom_slider.maximum(), self.zoom_slider.value() + 20)
-        )
+        self.gallery.set_icon_size(self.gallery.icon_size() + 20)
 
     def _zoom_out(self) -> None:
-        self.zoom_slider.setValue(
-            max(self.zoom_slider.minimum(), self.zoom_slider.value() - 20)
-        )
+        self.gallery.set_icon_size(self.gallery.icon_size() - 20)
 
     def _reset_zoom(self) -> None:
-        self.zoom_slider.setValue(_ZOOM_DEFAULT)
+        self.gallery.set_icon_size(_ZOOM_DEFAULT)
+
+    def _on_gallery_zoom_requested(self, change: int) -> None:
+        self.gallery.set_icon_size(self.gallery.icon_size() + change)
 
     def _build_shortcuts(self) -> None:
         escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -588,27 +577,11 @@ class MainWindow(QMainWindow):
     def _refresh_toolbar_icons(self, palette: ThemePalette) -> None:
         self._search_icon_action.setIcon(icons.search_icon(palette.muted))
         self._clear_action.setIcon(icons.clear_icon(palette.muted))
-        self._refresh_primary_icon(palette)
+        self.add_btn.setIcon(icons.folder_plus_icon(palette.text_secondary))
         if self._is_scanning():
             self.rescan_btn.setIcon(icons.stop_icon(palette.danger))
         else:
             self.rescan_btn.setIcon(icons.refresh_icon(palette.text_secondary))
-
-    def _refresh_primary_icon(self, palette: ThemePalette) -> None:
-        if not self.add_btn.isEnabled():
-            color = palette.disabled_text
-        else:
-            color = palette.selection if self.add_btn.underMouse() else palette.accent_text
-        self.add_btn.setIcon(icons.folder_plus_icon(color))
-
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt naming)
-        if obj is self.add_btn and event.type() in (
-            QEvent.Type.Enter,
-            QEvent.Type.Leave,
-            QEvent.Type.EnabledChange,
-        ):
-            self._refresh_primary_icon(theme_manager().palette)
-        return super().eventFilter(obj, event)
 
     def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
         changed_palette = palette is not self._palette
@@ -1197,6 +1170,7 @@ class MainWindow(QMainWindow):
         self.progress.setVisible(False)
         self.progress.setRange(0, 100)
         self.rescan_btn.setToolTip(self._rescan_tooltip())
+        self.rescan_btn.setText("Обновить")
         self.rescan_btn.setAccessibleName("Обновить")
         self.rescan_btn.setIcon(
             icons.refresh_icon(theme_manager().palette.text_secondary)
@@ -1207,10 +1181,12 @@ class MainWindow(QMainWindow):
         pal = theme_manager().palette
         self.progress.setVisible(scanning)
         if scanning:
+            self.rescan_btn.setText("Остановить")
             self.rescan_btn.setToolTip("Остановить сканирование")
             self.rescan_btn.setAccessibleName("Остановить сканирование")
             self.rescan_btn.setIcon(icons.stop_icon(pal.danger))
         else:
+            self.rescan_btn.setText("Обновить")
             self.rescan_btn.setToolTip(self._rescan_tooltip())
             self.rescan_btn.setAccessibleName("Обновить")
             self.rescan_btn.setIcon(icons.refresh_icon(pal.text_secondary))
@@ -1264,9 +1240,6 @@ class MainWindow(QMainWindow):
         self._search_text = text
         self._clear_action.setVisible(bool(text))
         self._schedule_refresh()
-
-    def _on_zoom_changed(self, value: int) -> None:
-        self.gallery.set_icon_size(value)
 
     def _on_photo_selected(self, photo_id: int) -> None:
         photo = self.catalog.get_photo(photo_id)
@@ -1576,7 +1549,7 @@ class MainWindow(QMainWindow):
                 )
                 event.ignore()
                 return
-        self.settings.setValue("gallery/icon_size", self.zoom_slider.value())
+        self.settings.setValue("gallery/icon_size", self.gallery.icon_size())
         try:
             from .tiles import tile_loader
 

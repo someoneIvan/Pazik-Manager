@@ -346,6 +346,7 @@ class Gallery(QListWidget):
     photo_selected = pyqtSignal(int)      # single click / keyboard selection
     photo_activated = pyqtSignal(int)     # double click / Enter / Space
     context_action = pyqtSignal(str, int)  # action name, photo id
+    zoom_requested = pyqtSignal(int)       # change in thumbnail size
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -406,7 +407,7 @@ class Gallery(QListWidget):
 
     # -- appearance --------------------------------------------------------
     def set_icon_size(self, edge: int) -> None:
-        """Resize gallery cells (called from the zoom slider).
+        """Resize gallery cells.
 
         *edge* is the cell width: landscape thumbnails are *edge* wide, and
         portrait thumbnails have the same height (3:4, so narrower).
@@ -418,6 +419,16 @@ class Gallery(QListWidget):
         self._photo_size_hint = QSize(edge + 20, cell_h + _TEXT_HEIGHT + 18)
         self._photo_size_hint_portrait = QSize(edge + 20, cell_h + _TEXT_HEIGHT + 18)
         self._relayout_items()
+
+    def wheelEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        """Use Ctrl+wheel to zoom; preserve normal wheel scrolling."""
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y() or event.pixelDelta().y()
+            if delta:
+                self.zoom_requested.emit(20 if delta > 0 else -20)
+                event.accept()
+                return
+        super().wheelEvent(event)
 
     def _size_hint_for(self, item: QListWidgetItem) -> QSize:
         if item.data(_PORTRAIT_ROLE):
