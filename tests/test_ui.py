@@ -254,6 +254,7 @@ def test_viewer_loads_image_on_show(qapp, populated):
     photos = populated.search(PhotoQuery())
     viewer = ImageViewer(photos, 0)
     assert viewer.windowFlags() & Qt.WindowType.WindowMinimizeButtonHint
+    assert viewer.windowFlags() & Qt.WindowType.FramelessWindowHint
     assert not viewer.isModal()
     assert not viewer.view.has_image()
 
@@ -875,6 +876,9 @@ def test_viewer_zoom_slider_and_fullscreen(qapp, populated):
     assert viewer._footer_floating
     assert viewer.footer.parent() is viewer
     assert viewer.view.is_presentation()
+    fullscreen_photo = viewer.view.visible_photo_rect()
+    assert fullscreen_photo.width() < viewer.view.viewport().width()
+    assert fullscreen_photo.height() < viewer.view.viewport().height()
 
     # Painting exercises the fullscreen matte code path.
     assert not viewer.grab().isNull()
@@ -954,6 +958,54 @@ def test_viewer_photo_fills_window_with_floating_chrome(qapp, populated):
     assert viewer.header.geometry().intersects(view_rect)
     assert viewer.footer.geometry().intersects(view_rect)
     assert viewer.carousel.geometry().intersects(view_rect)
+
+    # The ordinary window tracks the photo's display ratio, so Fit has no
+    # letterbox bars.  Resizing the window and rotating the photo keep that
+    # edge-to-edge invariant.
+    aspect = viewer.view.image_aspect()
+    assert aspect is not None
+    assert abs(viewer.width() / viewer.height() - aspect) < 0.005
+    fitted = viewer.view.visible_photo_rect()
+    assert abs(fitted.width() - viewer.view.viewport().width()) <= 2
+    assert abs(fitted.height() - viewer.view.viewport().height()) <= 2
+
+    viewer.resize(viewer.width() + 120, viewer.height())
+    qapp.processEvents()
+    assert abs(viewer.width() / viewer.height() - aspect) < 0.01
+    fitted = viewer.view.visible_photo_rect()
+    assert abs(fitted.width() - viewer.view.viewport().width()) <= 2
+    assert abs(fitted.height() - viewer.view.viewport().height()) <= 2
+
+    viewer.rotate_right()
+    qapp.processEvents()
+    rotated_aspect = viewer.view.image_aspect()
+    assert rotated_aspect is not None
+    assert abs(viewer.width() / viewer.height() - rotated_aspect) < 0.01
+    fitted = viewer.view.visible_photo_rect()
+    assert abs(fitted.width() - viewer.view.viewport().width()) <= 2
+    assert abs(fitted.height() - viewer.view.viewport().height()) <= 2
+    viewer.close()
+
+
+def test_viewer_initial_window_matches_portrait_photo(qapp, populated, monkeypatch):
+    """A portrait image opens in a portrait, edge-to-edge window even if the
+    last saved viewer dimensions were landscape."""
+    from PyQt6.QtGui import QPixmap
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    portrait = QPixmap(480, 720)
+    portrait.fill()
+    monkeypatch.setattr(viewer, "_load_pixmap", lambda _photo: portrait)
+    viewer.show()
+    qapp.processEvents()
+
+    aspect = viewer.view.image_aspect()
+    assert aspect is not None and abs(aspect - 2 / 3) < 0.001
+    assert abs(viewer.width() / viewer.height() - aspect) < 0.005
+    fitted = viewer.view.visible_photo_rect()
+    assert abs(fitted.width() - viewer.view.viewport().width()) <= 2
+    assert abs(fitted.height() - viewer.view.viewport().height()) <= 2
     viewer.close()
 
 
@@ -1006,29 +1058,81 @@ def test_viewer_edge_arrows_navigate(qapp, populated):
     viewer.close()
 
 
-def test_viewer_keeps_window_size_when_navigating(qapp, populated):
-    """Loading a neighbouring photo must not restore another saved size."""
+def test_viewer_title_pill_moves_and_maximizes_frameless_window(qapp, populated):
+    """The native Windows title bar is removed; the title pill remains usable
+    for moving/maximizing the borderless viewer."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+    assert viewer.windowFlags() & Qt.WindowType.FramelessWindowHint
+    assert not viewer.isFullScreen()
+
+    # A double-click on the draggable title area toggles a screen-fitted,
+    # aspect-locked window size (not native square maximize).
+    QTest.mouseDClick(
+        viewer.title,
+        Qt.MouseButton.LeftButton,
+        pos=viewer.title.rect().center(),
+    )
+    qapp.processEvents()
+    assert viewer._maximized_to_screen
+    assert not viewer.isMaximized()
+    QTest.mouseDClick(
+        viewer.title,
+        Qt.MouseButton.LeftButton,
+        pos=viewer.title.rect().center(),
+    )
+    qapp.processEvents()
+    assert not viewer._maximized_to_screen
+    assert not viewer.isMaximized()
+
+    # Window edges advertise native resize cursors without adding a visible
+    # frame or changing the edge-to-edge layout.
+    from PyQt6.QtCore import QPoint
+    edges = viewer._resize_edges_at(viewer.mapToGlobal(QPoint(1, 1)))
+    assert edges == (Qt.Edge.LeftEdge | Qt.Edge.TopEdge)
+    viewer.close()
+
+
+def test_viewer_window_tracks_photo_dimensions(qapp, populated, monkeypatch):
+    """Opening/navigating photos sizes the window to the current image."""
+    from PyQt6.QtGui import QPixmap
     from ui.viewer import ImageViewer
 
     viewer = ImageViewer(populated.search(PhotoQuery()), 0)
     restore_size = viewer._restore_size
     restored_for = []
 
-    def track_restore(portrait=False):
-        restored_for.append(portrait)
-        restore_size(portrait=portrait)
+    def track_restore(portrait=False, aspect=None, image_size=None):
+        restored_for.append((portrait, image_size))
+        restore_size(
+            portrait=portrait, aspect=aspect, image_size=image_size
+        )
+
+    def load_with_different_dimensions(photo):
+        size = (800, 600) if photo.file_name == "a.jpg" else (500, 1000)
+        pixmap = QPixmap(*size)
+        pixmap.fill()
+        return pixmap
 
     viewer._restore_size = track_restore
+    monkeypatch.setattr(viewer, "_load_pixmap", load_with_different_dimensions)
     viewer.show()
     qapp.processEvents()
     assert len(restored_for) == 1
-    initial_size = viewer.size()
+    first_size = viewer.size()
+    assert abs(first_size.width() / first_size.height() - 4 / 3) < 0.01
 
     viewer.navigate(1)
     qapp.processEvents()
 
-    assert len(restored_for) == 1
-    assert viewer.size() == initial_size
+    assert len(restored_for) == 2
+    assert viewer.size() != first_size
+    assert abs(viewer.width() / viewer.height() - 0.5) < 0.01
     viewer.close()
 
 
@@ -1117,12 +1221,15 @@ def test_viewer_zoom_anchored_precisely(qapp, populated):
     qapp.processEvents()
     viewer.view.fit_to_window()
     assert 0 < viewer.view.zoom_percent() <= 100
+    window_geometry = viewer.geometry()
 
     center = QPointF(viewer.view.viewport().rect().center())
     before = viewer.view._map_to_scene_exact(center)
     viewer.zoom_slider.setValue(_scale_to_slider(2.0))
     qapp.processEvents()
     assert abs(viewer.view.scale_factor() - 2.0) < 0.02
+    assert viewer.geometry() == window_geometry, "zoom must not move/resize the window"
+    assert viewer.view._mipmap_timer.isActive(), "mipmap work is deferred during zoom"
     after = viewer.view._map_to_scene_exact(center)
     assert (before - after).manhattanLength() < 0.05
 
@@ -1136,9 +1243,132 @@ def test_viewer_zoom_anchored_precisely(qapp, populated):
     assert (
         scene_point - viewer.view._map_to_scene_exact(cursor_point)
     ).manhattanLength() < 0.05
+    assert viewer.geometry() == window_geometry
 
     viewer.view.actual_size()
     assert viewer.view.zoom_percent() == 100
+    viewer.close()
+
+
+def test_viewer_photo_drag_moves_window_when_not_pannable(qapp, populated):
+    """At Fit/native-or-smaller scale, dragging the photo moves its borderless
+    window. When zoomed in enough to pan, photo dragging stays with the image."""
+    from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtTest import QTest
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+    viewport = viewer.view.viewport()
+
+    def drag_photo(start, delta):
+        origin = viewport.mapToGlobal(start)
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+        qapp.processEvents()
+        target = origin + delta
+        move = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(viewport.mapFromGlobal(target)),
+            QPointF(target),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        qapp.sendEvent(viewport, move)
+        qapp.processEvents()
+        QTest.mouseRelease(
+            viewport,
+            Qt.MouseButton.LeftButton,
+            pos=viewport.mapFromGlobal(target),
+        )
+        qapp.processEvents()
+
+    assert not viewer.view._is_pannable()
+    before = viewer.frameGeometry().topLeft()
+    drag_photo(QPoint(viewport.width() // 2, viewport.height() // 2), QPoint(48, 32))
+    after = viewer.frameGeometry().topLeft()
+    assert after != before
+    assert abs(after.x() - before.x() - 48) <= 2
+    assert abs(after.y() - before.y() - 32) <= 2
+
+    # Smaller than Fit still moves the window instead of dragging an empty view.
+    viewer.view.zoom_by(0.7)
+    assert not viewer.view._is_pannable()
+    before = viewer.frameGeometry().topLeft()
+    drag_photo(QPoint(viewport.width() // 2, viewport.height() // 2), QPoint(-36, 24))
+    after = viewer.frameGeometry().topLeft()
+    assert abs(after.x() - before.x() + 36) <= 2
+    assert abs(after.y() - before.y() - 24) <= 2
+
+    # Once zoomed in beyond the viewport, dragging pans the photo and leaves
+    # the outer window in place.
+    viewer.view.zoom_to(2.0)
+    assert viewer.view._is_pannable()
+    before = viewer.frameGeometry()
+    drag_photo(QPoint(viewport.width() // 2, viewport.height() // 2), QPoint(28, 18))
+    assert viewer.frameGeometry() == before
+    viewer.close()
+
+
+def test_viewer_mouse_resize_preserves_aspect_without_correction_jump(
+    qapp, populated
+):
+    """Dragging a frameless edge resizes in one aspect-locked operation;
+    resizeEvent does not need to snap the window back afterward."""
+    from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+    from PyQt6.QtTest import QTest
+    from ui.viewer import ImageViewer
+
+    viewer = ImageViewer(populated.search(PhotoQuery()), 0)
+    viewer.show()
+    qapp.processEvents()
+    viewport = viewer.view.viewport()
+    aspect = viewer.view.image_aspect()
+    assert aspect is not None
+
+    def drag_edge(start_local, delta):
+        start_global = viewport.mapToGlobal(start_local)
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start_local)
+        qapp.processEvents()
+        target_global = start_global + delta
+        target_local = viewport.mapFromGlobal(target_global)
+        move = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(target_local),
+            QPointF(target_global),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        qapp.sendEvent(viewport, move)
+        qapp.processEvents()
+        QTest.mouseRelease(
+            viewport,
+            Qt.MouseButton.LeftButton,
+            pos=viewport.mapFromGlobal(target_global),
+        )
+        qapp.processEvents()
+
+    before = viewer.geometry()
+    drag_edge(QPoint(viewport.width() - 2, viewport.height() // 2), QPoint(40, 0))
+    after = viewer.geometry()
+    assert after.width() > before.width()
+    assert abs(after.width() / after.height() - aspect) < 0.01
+    # The opposite (left) edge remains anchored when resizing from the right.
+    assert after.left() == before.left()
+    fitted = viewer.view.visible_photo_rect()
+    assert abs(fitted.width() - viewport.width()) <= 2
+    assert abs(fitted.height() - viewport.height()) <= 2
+
+    before = viewer.geometry()
+    drag_edge(QPoint(viewport.width() // 2, 2), QPoint(0, -20))
+    after = viewer.geometry()
+    assert after.height() > before.height()
+    assert abs(after.width() / after.height() - aspect) < 0.01
+    assert abs(after.center().x() - before.center().x()) <= 4
     viewer.close()
 
 

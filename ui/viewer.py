@@ -30,6 +30,7 @@ from PyQt6.QtCore import (
     QEvent,
     QPoint,
     QPointF,
+    QRect,
     QRectF,
     QSettings,
     QSize,
@@ -71,7 +72,6 @@ from core import paths, thumbnail
 from core.models import RASTER_EXTENSIONS, Photo
 
 from . import icons
-from .glass import apply_win11_window_chrome
 from .theme import ThemeConfig, ThemePalette, theme_manager
 
 #: Longest edge a raster image is decoded to.  Prevents multi-hundred-megabyte
@@ -80,6 +80,7 @@ _MAX_DECODE_EDGE = 6000
 _MIN_SCALE = 0.05
 _MAX_SCALE = 12.0
 _WHEEL_ZOOM = 1.0015  # factor per wheel unit; 120 units ≈ 1.20x
+_FULLSCREEN_MARGIN = 34.0
 _SLIDER_RANGE = 1000
 
 #: Overlay controls in fullscreen hide after this much inactivity.
@@ -95,6 +96,7 @@ _HEADER_MAX_WIDTH = 520
 _FOOTER_MIN_WIDTH = 300
 _CAROUSEL_MAX_WIDTH = 720
 _CAROUSEL_MIN_WIDTH = 220
+_FRAME_RESIZE_BORDER = 6
 
 
 def _scale_to_slider(scale: float) -> int:
@@ -538,6 +540,12 @@ class ZoomView(QGraphicsView):
         self._item: Optional[QGraphicsPixmapItem] = None
         self._mipmap: Optional[QPixmap] = None
         self._mipmap_threshold = 0.0
+        self._mipmap_timer = QTimer(self)
+        self._mipmap_timer.setSingleShot(True)
+        # Wheel notches / trackpad events can be spaced more than 120 ms apart.
+        # Wait for a real pause so mipmap generation never interrupts a gesture.
+        self._mipmap_timer.setInterval(360)
+        self._mipmap_timer.timeout.connect(self._finish_deferred_mipmap)
         self._scale = 1.0
         self._rotation = 0.0
         self.fit_mode = True
@@ -549,7 +557,7 @@ class ZoomView(QGraphicsView):
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         self.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.setViewportUpdateMode(
-            QGraphicsView.ViewportUpdateMode.FullViewportUpdate
+            QGraphicsView.ViewportUpdateMode.MinimalViewportUpdate
         )
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setBackgroundBrush(QColor(theme_manager().palette.viewer_bg))
@@ -568,6 +576,7 @@ class ZoomView(QGraphicsView):
 
     # -- content -----------------------------------------------------------
     def set_pixmap(self, pixmap: QPixmap) -> None:
+        self._mipmap_timer.stop()
         self._scene.clear()
         self._source = None
         self._item = None
@@ -595,6 +604,15 @@ class ZoomView(QGraphicsView):
 
     def scale_factor(self) -> float:
         return self._scale
+
+    def image_aspect(self) -> Optional[float]:
+        """Aspect ratio of the displayed image, including viewing rotation."""
+        if self._item is None:
+            return None
+        rect = self._item.sceneBoundingRect()
+        if rect.width() <= 0.0 or rect.height() <= 0.0:
+            return None
+        return rect.width() / rect.height()
 
     def rotation(self) -> int:
         """Current viewing rotation in degrees (0, 90, 180, 270)."""
@@ -653,6 +671,17 @@ class ZoomView(QGraphicsView):
         # up with the 2x oversampled mipmap.
         self._mipmap_threshold = self._scale * 2.0
 
+    def _schedule_mipmap_rebuild(self) -> None:
+        """Defer expensive resampling until a continuous zoom gesture pauses."""
+        self._mipmap_timer.start()
+
+    def _finish_deferred_mipmap(self) -> None:
+        if self._item is None:
+            return
+        self._rebuild_mipmap()
+        self._apply_display_pixmap()
+        self.viewport().update()
+
     def _apply_item_transform(self) -> None:
         """Scale the (possibly mipmapped) pixmap to source size and rotate it."""
         if self._item is None or self._source is None:
@@ -696,8 +725,10 @@ class ZoomView(QGraphicsView):
         pixmap = self._mipmap if use_mipmap else self._source
         current = self._item.pixmap()
         if current.isNull() or current.cacheKey() != pixmap.cacheKey():
+            # Reassigning an unchanged QGraphicsItem transform marks the whole
+            # scene dirty and can cause a visible snap on every zoom tick.
             self._item.setPixmap(pixmap)
-        self._apply_item_transform()
+            self._apply_item_transform()
 
     # -- zoom --------------------------------------------------------------
     def _fit_scale(self) -> float:
@@ -709,14 +740,19 @@ class ZoomView(QGraphicsView):
         viewport = self.viewport()
         vw = max(1.0, float(viewport.width()))
         vh = max(1.0, float(viewport.height()))
-        # The photo is fit edge-to-edge with no artificial margins; small photos
-        # stay at 100% and are never enlarged into a blurry poster.
-        scale = min(vw / rect.width(), vh / rect.height(), 1.0)
+        # Windowed mode is aspect-locked to the photo and fits edge-to-edge.
+        # Only fullscreen presentation keeps a small safety margin.
+        margin = _FULLSCREEN_MARGIN if self._presentation else 0.0
+        scale = min(
+            max(1.0, vw - 2.0 * margin) / rect.width(),
+            max(1.0, vh - 2.0 * margin) / rect.height(),
+        )
         return max(1e-4, scale)
 
     def fit_to_window(self) -> None:
         if self._item is None:
             return
+        self._mipmap_timer.stop()
         scale = self._fit_scale()
         self.resetTransform()
         self.scale(scale, scale)
@@ -732,6 +768,7 @@ class ZoomView(QGraphicsView):
     def actual_size(self) -> None:
         if self._item is None:
             return
+        self._mipmap_timer.stop()
         self.resetTransform()
         self.scale(1.0, 1.0)
         self._scale = 1.0
@@ -746,28 +783,23 @@ class ZoomView(QGraphicsView):
     def _apply_scale_around(
         self, scale: float, anchor_scene: QPointF, anchor_view: QPointF
     ) -> None:
-        # NoAnchor while transforming: the anchor point is managed manually.
+        # Apply only the incremental scale. Resetting the full view transform
+        # and re-centering on every wheel tick causes visible jumps on some
+        # window managers and during rapid trackpad gestures.
         previous_anchor = self.transformationAnchor()
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         try:
-            self.resetTransform()
-            self.scale(scale, scale)
+            factor = scale / self._scale
+            self.scale(factor, factor)
             self._scale = scale
             self.fit_mode = False
-            # Keep the scene point under the cursor / view centre stationary.
-            viewport_center = QPointF(
-                self.viewport().rect().center().x(),
-                self.viewport().rect().center().y(),
-            )
-            new_center = anchor_scene - (anchor_view - viewport_center) / scale
-            self.centerOn(new_center)
-            self._rebuild_mipmap()
+            # Rebuild the mipmap after the gesture settles; smooth transform
+            # filtering keeps every intermediate frame presentable.
+            self._schedule_mipmap_rebuild()
             self._apply_display_pixmap()
-            self.centerOn(new_center)
-            # ``centerOn`` snaps to the scrollbars' integer pixel grid; fold
-            # the remaining sub-pixel error into the view transform so the
-            # anchor stays *exactly* under the cursor across zoom steps.
-            # ``translate`` operates in scene units, hence the /scale.
+            # Keep the scene point under the cursor / view centre stationary.
+            # Scrollbars snap to integer pixels; fold the remaining sub-pixel
+            # error into the transform (translation is in scene units).
             mapped = self.viewportTransform().map(anchor_scene)
             err = QPointF(
                 mapped.x() - anchor_view.x(), mapped.y() - anchor_view.y()
@@ -837,6 +869,7 @@ class ZoomView(QGraphicsView):
     def rotate_by(self, degrees: float) -> None:
         if self._item is None:
             return
+        self._mipmap_timer.stop()
         angle = (self._rotation + float(degrees)) % 360.0
         if abs(angle - self._rotation) < 1e-6:
             return
@@ -971,7 +1004,13 @@ class ZoomView(QGraphicsView):
 
 
 class ImageViewer(QDialog):
-    """Lightweight Quick Look-style viewer with next/previous navigation."""
+    """Borderless Quick Look-style viewer with next/previous navigation.
+
+    The client area fills the entire window.  The top photo/title pill acts as
+    a native window drag surface, double-clicking it toggles maximize, and the
+    six-pixel outer edge resizes the window in-place while preserving the
+    current photo's aspect ratio.
+    """
 
     def __init__(
         self,
@@ -988,24 +1027,39 @@ class ImageViewer(QDialog):
         self._syncing_zoom = False
         self._footer_floating = False
         self._was_maximized = False
+        self._maximized_to_screen = False
+        self._restored_geometry = None
         self._load_scheduled = False
         self._loaded_index: Optional[int] = None
-        self._initial_size_restored = False
+        self._photo_window_initialized = False
+        self._enforcing_aspect = False
+        self._photo_aspect = (
+            self._metadata_aspect(self._photos[self._index])
+            if self._photos
+            else None
+        )
         self._rotations: dict[int, float] = {}
         self._last_hover_pos: Optional[QPoint] = None
+        self._drag_offset: Optional[QPoint] = None
+        self._image_drag_candidate: Optional[QPoint] = None
+        self._image_drag_offset: Optional[QPoint] = None
+        self._resize_start_geometry: Optional[QRect] = None
+        self._resize_start_global: Optional[QPoint] = None
+        self._resize_edges = Qt.Edge(0)
         self._carousel_enabled = self._read_carousel_setting()
 
         self.setObjectName("PhotoViewer")
         self.setWindowTitle("Просмотр фотографии")
         self.setModal(False)
-        self.setMinimumSize(720, 480)
+        self.setMinimumSize(360, 240)
         self.setWindowFlags(
             Qt.WindowType.Window
+            | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowMinimizeButtonHint
             | Qt.WindowType.WindowMaximizeButtonHint
             | Qt.WindowType.WindowCloseButtonHint
         )
-        self._restore_size()
+        self._restore_size(aspect=self._photo_aspect)
 
         self._root_layout = QVBoxLayout(self)
         self._root_layout.setContentsMargins(0, 0, 0, 0)
@@ -1069,6 +1123,8 @@ class ImageViewer(QDialog):
             self.view,
             self.view.viewport(),
             self.header,
+            self.title,
+            self.counter,
             self.footer,
             self.carousel,
             self.prev_btn,
@@ -1246,34 +1302,157 @@ class ImageViewer(QDialog):
     def _on_view_scrolled(self, _value: int) -> None:
         self._reposition_arrows()
 
-    def _restore_size(self, portrait: bool = False) -> None:
-        try:
-            key = "viewer/portrait_" if portrait else "viewer/"
-            width = int(self._settings.value(key + "width", 900 if portrait else 1200))
-            height = int(
-                self._settings.value(key + "height", 1200 if portrait else 820)
-            )
-        except (TypeError, ValueError):
-            width, height = (900, 1200) if portrait else (1200, 820)
+    @staticmethod
+    def _metadata_aspect(photo: Photo) -> Optional[float]:
+        if not photo.width or not photo.height:
+            return None
+        if photo.is_portrait:
+            return min(photo.width, photo.height) / max(photo.width, photo.height)
+        return max(photo.width, photo.height) / min(photo.width, photo.height)
+
+    def _screen_bounds(self) -> tuple[int, int, int, int]:
         screen = self.screen() or QApplication.primaryScreen()
-        if screen is not None:
-            available = screen.availableGeometry()
-            width = min(width, max(720, available.width() - 80))
-            height = min(height, max(480, available.height() - 80))
-        self.resize(
-            max(720, min(width, 10000)), max(480, min(height, 10000))
+        if screen is None:
+            return 0, 0, 1600, 1000
+        available = screen.availableGeometry()
+        return (
+            available.x(),
+            available.y(),
+            max(900, available.width() - 48),
+            max(600, available.height() - 48),
         )
 
-    def _on_theme_changed(self, config: ThemeConfig, palette: ThemePalette) -> None:
+    def _set_minimum_for_aspect(self, aspect: float) -> None:
+        # Keep a useful minimum window size while retaining the photo's ratio.
+        long_edge = 360.0
+        min_width = round(long_edge * min(1.0, aspect))
+        min_height = round(long_edge / max(1.0, aspect))
+        _x, _y, max_width, max_height = self._screen_bounds()
+        factor = min(1.0, max_width / min_width, max_height / min_height)
+        self.setMinimumSize(
+            max(1, round(min_width * factor)),
+            max(1, round(min_height * factor)),
+        )
+
+    def _restore_size(
+        self,
+        portrait: bool = False,
+        aspect: Optional[float] = None,
+        image_size: Optional[QSize] = None,
+    ) -> None:
+        _x, _y, max_width, max_height = self._screen_bounds()
+        if image_size is not None and image_size.width() > 0 and image_size.height() > 0:
+            # Open at the image's pixel dimensions when possible; large photos
+            # are limited to the available screen while preserving their ratio.
+            width = image_size.width()
+            height = image_size.height()
+        else:
+            try:
+                key = "viewer/portrait_" if portrait else "viewer/"
+                width = int(
+                    self._settings.value(key + "width", 900 if portrait else 1200)
+                )
+                height = int(
+                    self._settings.value(key + "height", 1200 if portrait else 820)
+                )
+            except (TypeError, ValueError):
+                width, height = (900, 1200) if portrait else (1200, 820)
+
+        aspect = aspect or (width / height)
+        aspect = max(0.1, min(10.0, float(aspect)))
+        self._photo_aspect = aspect
+        self._set_minimum_for_aspect(aspect)
+
+        # Treat the image size (or legacy saved dimensions) as a bounding box,
+        # then fit it to the actual display ratio. This also repairs older saved
+        # square/portrait windows which used to leave letterbox bars.
+        width = min(width, round(height * aspect))
+        height = round(width / aspect)
+        factor = min(1.0, max_width / max(1, width), max_height / max(1, height))
+        width = max(self.minimumWidth(), round(width * factor))
+        height = round(width / aspect)
+        if height > max_height:
+            height = max_height
+            width = round(height * aspect)
+        if width > max_width:
+            width = max_width
+            height = round(width / aspect)
+
+        old_center = self.frameGeometry().center()
+        self._enforcing_aspect = True
+        try:
+            self.resize(max(1, width), max(1, height))
+            if self.isVisible() and image_size is not None and not self._photo_window_initialized:
+                screen_x, screen_y, screen_width, screen_height = self._screen_bounds()
+                self.move(
+                    screen_x + (screen_width - width) // 2,
+                    screen_y + (screen_height - height) // 2,
+                )
+            elif self.isVisible():
+                self.move(old_center.x() - width // 2, old_center.y() - height // 2)
+        finally:
+            self._enforcing_aspect = False
+
+    def _resize_to_aspect(self, aspect: float, *, preserve_area: bool = True) -> None:
+        """Resize the window to a new photo ratio without introducing bars."""
+        aspect = max(0.1, min(10.0, float(aspect)))
+        self._photo_aspect = aspect
+        self._set_minimum_for_aspect(aspect)
+        if self.isFullScreen():
+            return
+        if self._maximized_to_screen:
+            self._fit_window_to_screen()
+            return
+
+        max_width, max_height = self._screen_bounds()[2:]
+        if preserve_area:
+            area = max(1.0, float(self.width()) * float(self.height()))
+            width = math.sqrt(area * aspect)
+            height = math.sqrt(area / aspect)
+        else:
+            width, height = float(self.width()), float(self.height())
+            width = min(width, height * aspect)
+            height = width / aspect
+
+        factor = min(1.0, max_width / max(1.0, width), max_height / max(1.0, height))
+        width = max(1, round(width * factor))
+        height = max(1, round(height * factor))
+
+        old_center = self.frameGeometry().center()
+        self._enforcing_aspect = True
+        try:
+            self.resize(width, height)
+            if self.isVisible():
+                self.move(old_center.x() - width // 2, old_center.y() - height // 2)
+        finally:
+            self._enforcing_aspect = False
+
+    def _fit_window_to_screen(self) -> None:
+        """Make the largest normal window that fits the display and photo ratio."""
+        if not self._photo_aspect:
+            return
+        x, y, max_width, max_height = self._screen_bounds()
+        aspect = self._photo_aspect
+        width = min(float(max_width), float(max_height) * aspect)
+        height = width / aspect
+        if height > max_height:
+            height = float(max_height)
+            width = height * aspect
+        width, height = round(width), round(height)
+        self._enforcing_aspect = True
+        try:
+            self.resize(width, height)
+            self.move(x + (max_width - width) // 2, y + (max_height - height) // 2)
+        finally:
+            self._enforcing_aspect = False
+
+    def _on_theme_changed(self, _config: ThemeConfig, palette: ThemePalette) -> None:
         self._refresh_icons(palette)
         self.view.viewport().update()
         self.update()
-        apply_win11_window_chrome(self, config.is_dark)
 
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
-        cfg = theme_manager().config
-        apply_win11_window_chrome(self, cfg.is_dark)
         self._position_overlays()
         self.raise_()
         self.activateWindow()
@@ -1333,6 +1512,9 @@ class ImageViewer(QDialog):
         angle = (self.view.rotation() + delta) % 360
         self._rotations[photo.id] = float(angle)
         self.view.rotate_by(delta)
+        aspect = self.view.image_aspect()
+        if aspect is not None:
+            self._resize_to_aspect(aspect)
         self._sync_zoom_controls()
         self._reposition_arrows()
         self._refresh_arrows()
@@ -1599,9 +1781,26 @@ class ImageViewer(QDialog):
         self.view.set_pixmap(pixmap)
         if rotation:
             self.view.set_rotation(rotation)
-        if not self._initial_size_restored:
-            self._restore_size(portrait=photo.is_portrait)
-            self._initial_size_restored = True
+        aspect = self.view.image_aspect()
+        if aspect is not None and self.isFullScreen():
+            self._photo_aspect = aspect
+            self._set_minimum_for_aspect(aspect)
+            self._photo_window_initialized = True
+        elif aspect is not None and self._maximized_to_screen:
+            self._photo_aspect = aspect
+            self._fit_window_to_screen()
+            self._photo_window_initialized = True
+        else:
+            image_rect = self.view._item.sceneBoundingRect()
+            self._restore_size(
+                portrait=photo.is_portrait,
+                aspect=aspect,
+                image_size=QSize(
+                    max(1, round(image_rect.width())),
+                    max(1, round(image_rect.height())),
+                ),
+            )
+            self._photo_window_initialized = True
         self._position_overlays()
         self._set_zoom_enabled(True)
         self._sync_zoom_controls()
@@ -1662,7 +1861,7 @@ class ImageViewer(QDialog):
     def _enter_fullscreen(self) -> None:
         if self.isFullScreen():
             return
-        self._was_maximized = self.isMaximized()
+        self._was_maximized = self._maximized_to_screen
         self.header.hide()
         self.view.set_presentation(True)
         self._footer_floating = True
@@ -1688,7 +1887,10 @@ class ImageViewer(QDialog):
         self.fullscreen_btn.setAccessibleName("Полноэкранный режим")
         self.showNormal()
         if self._was_maximized:
-            self.showMaximized()
+            self._maximized_to_screen = True
+            self._fit_window_to_screen()
+        else:
+            self._maximized_to_screen = False
         self._position_overlays()
         self.view.setFocus()
         self._sync_zoom_controls()
@@ -1735,8 +1937,280 @@ class ImageViewer(QDialog):
         else:
             self.reject()
 
+    def _toggle_maximized(self) -> None:
+        """Toggle a screen-fitted, aspect-locked window size."""
+        if self._maximized_to_screen:
+            self._maximized_to_screen = False
+            self.showNormal()
+            geometry = self._restored_geometry
+            if geometry is not None:
+                self._enforcing_aspect = True
+                try:
+                    self.setGeometry(geometry)
+                finally:
+                    self._enforcing_aspect = False
+                if self._photo_aspect:
+                    self._resize_to_aspect(self._photo_aspect)
+        else:
+            self._restored_geometry = self.geometry()
+            self._maximized_to_screen = True
+            self._fit_window_to_screen()
+
+    def _resize_edges_at(self, global_pos: QPoint):
+        """Return the Qt edge mask at *global_pos*, or ``None`` off the frame."""
+        if self.isFullScreen() or self._maximized_to_screen:
+            return None
+        pos = self.mapFromGlobal(global_pos)
+        width, height = self.width(), self.height()
+        border = _FRAME_RESIZE_BORDER
+        left = pos.x() <= border
+        right = pos.x() >= width - border - 1
+        top = pos.y() <= border
+        bottom = pos.y() >= height - border - 1
+
+        edges = Qt.Edge(0)
+        if left:
+            edges |= Qt.Edge.LeftEdge
+        elif right:
+            edges |= Qt.Edge.RightEdge
+        if top:
+            edges |= Qt.Edge.TopEdge
+        elif bottom:
+            edges |= Qt.Edge.BottomEdge
+        return edges if edges != Qt.Edge(0) else None
+
+    @staticmethod
+    def _resize_cursor_shape(edges):
+        if edges in (Qt.Edge.LeftEdge, Qt.Edge.RightEdge):
+            return Qt.CursorShape.SizeHorCursor
+        if edges in (Qt.Edge.TopEdge, Qt.Edge.BottomEdge):
+            return Qt.CursorShape.SizeVerCursor
+        if edges in (
+            Qt.Edge.TopEdge | Qt.Edge.LeftEdge,
+            Qt.Edge.BottomEdge | Qt.Edge.RightEdge,
+        ):
+            return Qt.CursorShape.SizeFDiagCursor
+        return Qt.CursorShape.SizeBDiagCursor
+
+    def _begin_edge_resize(self, global_pos: QPoint, edges) -> None:
+        self._resize_start_geometry = QRect(self.geometry())
+        self._resize_start_global = QPoint(global_pos)
+        self._resize_edges = edges
+
+    def _resize_from_edge_drag(self, global_pos: QPoint) -> None:
+        """Resize once per pointer event, preserving the image ratio directly.
+
+        Avoids the old sequence of accepting a native resize and then issuing a
+        second corrective ``resize()`` from ``resizeEvent`` (the visible jump).
+        """
+        start = self._resize_start_geometry
+        origin = self._resize_start_global
+        aspect = self._photo_aspect
+        if start is None or origin is None or not aspect:
+            return
+
+        dx = global_pos.x() - origin.x()
+        dy = global_pos.y() - origin.y()
+        left = bool(self._resize_edges & Qt.Edge.LeftEdge)
+        right = bool(self._resize_edges & Qt.Edge.RightEdge)
+        top = bool(self._resize_edges & Qt.Edge.TopEdge)
+        bottom = bool(self._resize_edges & Qt.Edge.BottomEdge)
+        horizontal = left or right
+        vertical = top or bottom
+
+        if horizontal and vertical:
+            width_delta_x = (-dx if left else dx) if horizontal else 0
+            height_delta_y = (-dy if top else dy) if vertical else 0
+            # Use the axis with the more deliberate relative movement as the
+            # driver; the other dimension follows the photo's aspect ratio.
+            rel_x = abs(dx) / max(1, start.width())
+            rel_y = abs(dy) / max(1, start.height())
+            if rel_x >= rel_y:
+                width = start.width() + width_delta_x
+            else:
+                height = start.height() + height_delta_y
+                width = round(height * aspect)
+        elif horizontal:
+            width_delta_x = -dx if left else dx
+            width = start.width() + width_delta_x
+        elif vertical:
+            height_delta_y = -dy if top else dy
+            height = start.height() + height_delta_y
+            width = round(height * aspect)
+        else:
+            return
+
+        min_width = max(self.minimumWidth(), round(self.minimumHeight() * aspect))
+        _sx, _sy, max_width, max_height = self._screen_bounds()
+        max_width = min(max_width, round(max_height * aspect))
+        width = max(min_width, min(max_width, int(round(width))))
+        height = round(width / aspect)
+        if height > max_height:
+            height = max_height
+            width = round(height * aspect)
+
+        x, y = start.x(), start.y()
+        if left:
+            x = start.x() + start.width() - width
+        elif horizontal and not vertical:
+            y = start.center().y() - height // 2
+        if top:
+            y = start.y() + start.height() - height
+        elif vertical and not horizontal:
+            x = start.center().x() - width // 2
+
+        screen_x, screen_y, screen_w, screen_h = self._screen_bounds()
+        x = max(screen_x, min(x, screen_x + screen_w - width))
+        y = max(screen_y, min(y, screen_y + screen_h - height))
+
+        self._enforcing_aspect = True
+        try:
+            self.setGeometry(x, y, width, height)
+        finally:
+            self._enforcing_aspect = False
+
+    def _start_system_move(self) -> bool:
+        """Ask the platform to move the frameless window, if supported."""
+        if QApplication.platformName().lower() == "offscreen":
+            return False
+        handle = self.windowHandle()
+        return bool(handle is not None and handle.startSystemMove())
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 (Qt naming)
         etype = event.type()
+
+        if self._resize_start_geometry is not None:
+            if etype == QEvent.Type.MouseMove:
+                buttons = getattr(event, "buttons", lambda: Qt.MouseButton.NoButton)()
+                if buttons & Qt.MouseButton.LeftButton:
+                    try:
+                        global_pos = event.globalPosition().toPoint()
+                    except AttributeError:
+                        global_pos = event.globalPos()
+                    self._resize_from_edge_drag(global_pos)
+                    return True
+            elif etype == QEvent.Type.MouseButtonRelease:
+                self._resize_start_geometry = None
+                self._resize_start_global = None
+                self._resize_edges = Qt.Edge(0)
+                self.releaseMouse()
+                return True
+
+        # Continue a window drag even after the pointer leaves the title pill
+        # or photo viewport. These are all children watched by this filter.
+        if self._drag_offset is not None and etype == QEvent.Type.MouseMove:
+            buttons = getattr(event, "buttons", lambda: Qt.MouseButton.NoButton)()
+            if buttons & Qt.MouseButton.LeftButton:
+                try:
+                    global_pos = event.globalPosition().toPoint()
+                except AttributeError:
+                    global_pos = event.globalPos()
+                self.move(global_pos - self._drag_offset)
+                return True
+        if etype == QEvent.Type.MouseButtonRelease:
+            if QWidget.mouseGrabber() is self:
+                self.releaseMouse()
+            self._drag_offset = None
+            self._image_drag_candidate = None
+            self._image_drag_offset = None
+
+        # Frameless window interactions: drag the title pill to move, double-
+        # click it to maximize/restore, and use the 6 px outer edge to resize.
+        drag_widgets = (self.header, self.title, self.counter)
+        if obj in drag_widgets:
+            if etype == QEvent.Type.MouseButtonDblClick:
+                if event.button() == Qt.MouseButton.LeftButton:
+                    self._toggle_maximized()
+                    return True
+            elif etype == QEvent.Type.MouseButtonPress:
+                if (
+                    event.button() == Qt.MouseButton.LeftButton
+                    and not self.isFullScreen()
+                ):
+                    try:
+                        global_pos = event.globalPosition().toPoint()
+                    except AttributeError:
+                        global_pos = event.globalPos()
+                    if self._start_system_move():
+                        self._drag_offset = None
+                    else:
+                        self._drag_offset = global_pos - self.frameGeometry().topLeft()
+                        self.grabMouse()
+                    return True
+            elif etype == QEvent.Type.MouseMove and self._drag_offset is not None:
+                try:
+                    global_pos = event.globalPosition().toPoint()
+                except AttributeError:
+                    global_pos = event.globalPos()
+                self.move(global_pos - self._drag_offset)
+                return True
+            elif etype == QEvent.Type.MouseButtonRelease:
+                self._drag_offset = None
+
+        if obj in (self.view, self.view.viewport()):
+            try:
+                global_pos = event.globalPosition().toPoint()
+            except AttributeError:
+                global_pos = event.globalPos() if hasattr(event, "globalPos") else None
+            if global_pos is not None:
+                if etype == QEvent.Type.MouseMove:
+                    edges = self._resize_edges_at(global_pos)
+                    if edges is not None:
+                        self.view.viewport().setCursor(
+                            self._resize_cursor_shape(edges)
+                        )
+                    else:
+                        self.view._update_cursor()
+                elif (
+                    etype == QEvent.Type.MouseButtonPress
+                    and event.button() == Qt.MouseButton.LeftButton
+                ):
+                    edges = self._resize_edges_at(global_pos)
+                    if edges is not None:
+                        self._begin_edge_resize(global_pos, edges)
+                        self.grabMouse()
+                        return True
+
+                if (
+                    etype == QEvent.Type.MouseButtonPress
+                    and event.button() == Qt.MouseButton.LeftButton
+                    and not self.isFullScreen()
+                    and self.view.has_image()
+                    and not self.view._is_pannable()
+                ):
+                    try:
+                        global_pos = event.globalPosition().toPoint()
+                    except AttributeError:
+                        global_pos = event.globalPos()
+                    self._image_drag_candidate = global_pos
+                    self._image_drag_offset = (
+                        global_pos - self.frameGeometry().topLeft()
+                    )
+                elif (
+                    etype == QEvent.Type.MouseMove
+                    and self._image_drag_candidate is not None
+                ):
+                    buttons = getattr(
+                        event, "buttons", lambda: Qt.MouseButton.NoButton
+                    )()
+                    if buttons & Qt.MouseButton.LeftButton:
+                        try:
+                            global_pos = event.globalPosition().toPoint()
+                        except AttributeError:
+                            global_pos = event.globalPos()
+                        if (
+                            global_pos - self._image_drag_candidate
+                        ).manhattanLength() >= QApplication.startDragDistance():
+                            if self._start_system_move():
+                                self._image_drag_candidate = None
+                                self._image_drag_offset = None
+                            else:
+                                self._drag_offset = self._image_drag_offset
+                                self._image_drag_candidate = None
+                                if self._drag_offset is not None:
+                                    self.move(global_pos - self._drag_offset)
+                            return True
+
         if obj is self.view.viewport():
             if etype == QEvent.Type.MouseMove:
                 try:
@@ -1761,10 +2235,44 @@ class ImageViewer(QDialog):
 
     def resizeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().resizeEvent(event)
+        if (
+            not self.isFullScreen()
+            and not self._maximized_to_screen
+            and not self._enforcing_aspect
+            and self._photo_aspect
+        ):
+            old_size = event.oldSize()
+            if old_size.width() > 0 and old_size.height() > 0:
+                width, height = self.width(), self.height()
+                dw = abs(width - old_size.width()) / old_size.width()
+                dh = abs(height - old_size.height()) / old_size.height()
+                if dw >= dh:
+                    height = round(width / self._photo_aspect)
+                else:
+                    width = round(height * self._photo_aspect)
+
+                max_width, max_height = self._screen_bounds()[2:]
+                factor = min(
+                    1.0,
+                    max_width / max(1, width),
+                    max_height / max(1, height),
+                )
+                width = max(1, round(width * factor))
+                height = max(1, round(height * factor))
+                if (width, height) != (self.width(), self.height()):
+                    self._enforcing_aspect = True
+                    try:
+                        self.resize(width, height)
+                    finally:
+                        self._enforcing_aspect = False
         self._position_overlays()
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt naming)
-        if not self.isFullScreen() and not self.isMaximized():
+        if (
+            not self.isFullScreen()
+            and not self.isMaximized()
+            and not self._maximized_to_screen
+        ):
             portrait = False
             if self._photos:
                 portrait = self._photos[self._index].is_portrait
